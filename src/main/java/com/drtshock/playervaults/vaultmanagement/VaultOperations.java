@@ -26,9 +26,10 @@ import org.bukkit.OfflinePlayer;
 import com.drtshock.playervaults.storage.StorageException;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
-import org.bukkit.inventory.CraftingInventory;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.InventoryView;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -38,6 +39,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class VaultOperations {
+    private static final String KEY_VAULT = "vault";
+    private static final String KEY_PLAYER = "player";
 
     private static final AtomicBoolean LOCKED = new AtomicBoolean(false);
 
@@ -91,9 +94,7 @@ public class VaultOperations {
             return Bukkit.getOfflinePlayer(uuid);
         } catch (IllegalArgumentException e) {
             // It's not a UUID, so let's try it as a name (the deprecated way)
-            @SuppressWarnings("deprecation")
-            OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(name);
-            return offlinePlayer;
+            return Bukkit.getOfflinePlayer(name);
         }
     }
 
@@ -142,8 +143,12 @@ public class VaultOperations {
         if (player == null || !player.isOnline()) {
             return 6 * 9;
         }
+        Player onlinePlayer = player.getPlayer();
+        if (onlinePlayer == null) {
+            return 6 * 9;
+        }
         for (int i = 6; i != 0; i--) {
-            if (player.getPlayer().hasPermission(Permission.size(i))) {
+            if (onlinePlayer.hasPermission(Permission.size(i))) {
                 return i * 9;
             }
         }
@@ -183,57 +188,114 @@ public class VaultOperations {
         }
 
         if (checkPerms(player, number)) {
-            // Async load
-            int finalNumber = number;
+            final int finalNumber = number;
+            final UUID playerUuid = player.getUniqueId();
+            final String playerName = player.getName();
+            final int vaultSize = getMaxVaultSize(player);
+            final String scope = VaultManager.getInstance().resolveScope(player);
+            final VaultViewInfo preInfo = new VaultViewInfo(playerUuid.toString(), finalNumber, scope);
+
+            // Fast path on main/entity thread if already open
+            @Nullable Inventory alreadyOpen = PlayerVaults.getInstance().getOpenInventories().get(preInfo.toString());
+            if (alreadyOpen != null) {
+                openLoadedOwnVault(player, playerUuid, finalNumber, arg, scope,
+                        new VaultManager.LoadedVault(alreadyOpen, true), true, free, send);
+                return;
+            }
+
+            // Perform ONLY storage I/O asynchronously; create Inventory & deserialize items on the player's entity thread.
             java.util.concurrent.CompletableFuture.supplyAsync(() -> {
                 try {
-                    // Load vault and check existence in one go
-                    return VaultManager.getInstance().loadOwnVaultWithStatus(player, finalNumber,
-                            getMaxVaultSize(player));
-                } catch (Exception e) {
-                    return null;
+                    return VaultManager.getInstance().fetchOwnVaultData(playerUuid, playerName, finalNumber, scope);
+                } catch (Throwable t) {
+                    Logger.severe("Throwable while fetching vault " + finalNumber + " for " + playerName + ": " + t);
+                    PlayerVaults.getInstance().getLogger().log(java.util.logging.Level.SEVERE, "Vault fetch failure", t);
+                    return new VaultManager.RawVaultData(VaultManager.RawVaultStatus.ERROR, null, scope, null);
                 }
-            }).thenAccept(loadedVault -> {
-                Bukkit.getScheduler().runTask(PlayerVaults.getInstance(), () -> {
-                    if (!player.isOnline())
+            }).thenAccept(raw -> {
+                Runnable onRetired = () -> {
+                    if (raw.status() == VaultManager.RawVaultStatus.OK && raw.alreadyOpen() == null) {
+                        VaultManager.getInstance().forceUnlock(playerUuid, finalNumber, raw.scope());
+                    }
+                };
+                player.getScheduler().run(PlayerVaults.getInstance(), task -> {
+                    if (raw.status() == VaultManager.RawVaultStatus.ERROR) {
+                        if (player.isOnline()) {
+                            PlayerVaults.getInstance().getTL().storageLoadError().title().send(player);
+                        }
                         return;
-
-                    if (loadedVault == null || loadedVault.inventory() == null) {
-                        Logger.debug(String.format("Failed to open null vault %d for %s. This is weird.", finalNumber,
-                                player.getName()));
+                    }
+                    if (raw.status() == VaultManager.RawVaultStatus.LOCKED) {
+                        if (player.isOnline()) {
+                            com.drtshock.playervaults.util.ComponentDispatcher.send(player,
+                                    net.kyori.adventure.text.Component.text("Vault is currently locked by another session.")
+                                            .color(net.kyori.adventure.text.format.NamedTextColor.RED));
+                        }
+                        return;
+                    }
+                    if (!player.isOnline()) {
+                        onRetired.run();
                         return;
                     }
 
-                    Inventory inv = loadedVault.inventory();
-
-                    // Economy check - deferred to here.
-                    // We use the new payToOpen overload which accepts existence status
-                    if (free || EconomyOperations.payToOpen(player, finalNumber, loadedVault.existed())) {
-                        player.openInventory(inv);
-
-                        // Check if the inventory was actually opened
-                        if (player.getOpenInventory().getTopInventory() instanceof CraftingInventory
-                                || player.getOpenInventory().getTopInventory() == null) {
-                            Logger.debug(String.format("Cancelled opening vault %s for %s from an outside source.", arg,
-                                    player.getName()));
-                            return; // inventory open event was cancelled.
-                        }
-
-                        VaultViewInfo info = new VaultViewInfo(player.getUniqueId().toString(), finalNumber);
-                        PlayerVaults.getInstance().getOpenInventories().put(info.toString(), inv);
-                        // Also update InVault map which VaultCommand used to do
-                        PlayerVaults.getInstance().getInVault().put(player.getUniqueId().toString(), info);
-
-                        if (send) {
-                            PlayerVaults.getInstance().getTL().openVault().title().with("vault", arg).send(player);
-                        }
-                    } else {
-                        PlayerVaults.getInstance().getTL().insufficientFunds().title().send(player);
+                    VaultManager.@Nullable LoadedVault loadedVault;
+                    try {
+                        loadedVault = VaultManager.getInstance().buildOwnVaultInventory(
+                                playerUuid, finalNumber, vaultSize, raw.scope(), raw.data());
+                    } catch (Throwable t) {
+                        Logger.severe("Throwable while building vault " + finalNumber + " for " + playerName + ": " + t);
+                        PlayerVaults.getInstance().getLogger().log(java.util.logging.Level.SEVERE, "Vault build failure", t);
+                        VaultManager.getInstance().forceUnlock(playerUuid, finalNumber, raw.scope());
+                        PlayerVaults.getInstance().getTL().storageLoadError().title().send(player);
+                        return;
                     }
-                });
+
+                    if (loadedVault == null) {
+                        Logger.warn(String.format(
+                                "Failed to open vault %d for %s (build returned null; see earlier errors).",
+                                finalNumber, playerName));
+                        PlayerVaults.getInstance().getTL().storageLoadError().title().send(player);
+                        return;
+                    }
+
+                    openLoadedOwnVault(player, playerUuid, finalNumber, arg, raw.scope(), loadedVault, false, free, send);
+                }, onRetired);
+            }).exceptionally(ex -> {
+                Logger.severe("Unhandled async failure opening vault " + finalNumber + " for " + playerName + ": " + ex);
+                PlayerVaults.getInstance().getLogger().log(java.util.logging.Level.SEVERE, "Vault open pipeline failure", ex);
+                return null;
             });
         } else {
             PlayerVaults.getInstance().getTL().noPerms().title().send(player);
+        }
+    }
+
+    private static void openLoadedOwnVault(Player player, UUID playerUuid, int number, String arg, String scope,
+            VaultManager.LoadedVault loadedVault, boolean wasAlreadyOpen, boolean free, boolean send) {
+        @NonNull Inventory inv = loadedVault.inventory();
+        if (free || EconomyOperations.payToOpen(player, number, loadedVault.existed())) {
+            InventoryView view = player.openInventory(inv);
+            if (view == null) {
+                Logger.debug(String.format("Cancelled opening vault %s for %s from an outside source.", arg,
+                        player.getName()));
+                if (!wasAlreadyOpen) {
+                    VaultManager.getInstance().discardSnapshot(playerUuid.toString(), number, scope);
+                }
+                return;
+            }
+
+            VaultViewInfo info = new VaultViewInfo(playerUuid.toString(), number, scope);
+            PlayerVaults.getInstance().getOpenInventories().put(info.toString(), inv);
+            PlayerVaults.getInstance().getInVault().put(playerUuid.toString(), info);
+
+            if (send) {
+                PlayerVaults.getInstance().getTL().openVault().title().with(KEY_VAULT, arg).send(player);
+            }
+        } else {
+            if (!wasAlreadyOpen) {
+                VaultManager.getInstance().discardSnapshot(playerUuid.toString(), number, scope);
+            }
+            PlayerVaults.getInstance().getTL().insufficientFunds().title().send(player);
         }
     }
 
@@ -289,56 +351,86 @@ public class VaultOperations {
             return;
         }
 
-        int finalNumber = number;
+        final int finalNumber = number;
+        final String scope = "global";
+
+        OfflinePlayer targetOffline = getTargetPlayer(vaultOwner);
+        if (targetOffline == null || !targetOffline.hasPlayedBefore()) {
+            PlayerVaults.getInstance().getTL().noOwnerFound().title().with(KEY_PLAYER, vaultOwner).send(player);
+            return;
+        }
+        final UUID holderUuid = targetOffline.getUniqueId();
+        final String resolvedName = targetOffline.getName() != null ? targetOffline.getName() : vaultOwner;
+        final int vaultSize = getMaxVaultSize(targetOffline);
+
+        VaultViewInfo preInfo = new VaultViewInfo(vaultOwner, finalNumber, readOnly, scope);
+        @Nullable Inventory alreadyOpen = PlayerVaults.getInstance().getOpenInventories().get(preInfo.toString());
+        if (alreadyOpen != null) {
+            InventoryView view = player.openInventory(alreadyOpen);
+            if (view != null) {
+                if (send) {
+                    PlayerVaults.getInstance().getTL().openOtherVault().title().with(KEY_VAULT, arg)
+                            .with(KEY_PLAYER, resolvedName).send(player);
+                }
+                PlayerVaults.getInstance().getInVault().put(player.getUniqueId().toString(), preInfo);
+            }
+            return;
+        }
+
         java.util.concurrent.CompletableFuture.supplyAsync(() -> {
             try {
-                return VaultManager.getInstance().loadOtherVault(vaultOwner, finalNumber, getMaxVaultSize(vaultOwner));
-            } catch (StorageException e) {
-                // We need to handle this in main thread log
-                return null;
+                return VaultManager.getInstance().fetchOtherVaultData(holderUuid, vaultOwner, finalNumber, scope);
+            } catch (Throwable t) {
+                Logger.severe("Throwable while fetching other vault " + finalNumber + " for " + vaultOwner + ": " + t);
+                PlayerVaults.getInstance().getLogger().log(java.util.logging.Level.SEVERE, "Other vault fetch failure", t);
+                return new VaultManager.RawVaultData(VaultManager.RawVaultStatus.ERROR, null, scope, null);
             }
-        }).thenAccept(inv -> {
-            Bukkit.getScheduler().runTask(PlayerVaults.getInstance(), () -> {
+        }).thenAccept(raw -> {
+            player.getScheduler().run(PlayerVaults.getInstance(), task -> {
                 if (!player.isOnline())
                     return;
 
-                if (inv == null) {
-                    // Logic from original catch block
+                if (raw.status() == VaultManager.RawVaultStatus.ERROR) {
                     PlayerVaults.getInstance().getTL().storageLoadError().title().send(player);
-                    // We don't have exception string unless we passed it.
-                    // Just generic error or we could enhance the Future to return a Result object.
-                    // For now, logging general error.
                     PlayerVaults.getInstance().getLogger().warning("Error loading other vault for " + vaultOwner);
                     return;
                 }
 
-                String name = vaultOwner;
+                @Nullable Inventory inv;
                 try {
-                    OfflinePlayer offlinePlayer = Bukkit.getOfflinePlayer(UUID.fromString(vaultOwner));
-                    name = offlinePlayer.getName();
-                } catch (Exception e) {
-                    // not a player
-                }
-
-                player.openInventory(inv);
-
-                // Check if the inventory was actually opened
-                if (player.getOpenInventory().getTopInventory() instanceof CraftingInventory
-                        || player.getOpenInventory().getTopInventory() == null) {
-                    Logger.debug(String.format("Cancelled opening vault %s for %s from an outside source.", arg,
-                            player.getName()));
+                    inv = VaultManager.getInstance().buildOtherVaultInventory(
+                            holderUuid, vaultOwner, finalNumber, vaultSize, raw.scope(), raw.data());
+                } catch (Throwable t) {
+                    Logger.severe("Throwable while building other vault " + finalNumber + " for " + vaultOwner + ": " + t);
+                    PlayerVaults.getInstance().getLogger().log(java.util.logging.Level.SEVERE, "Other vault build failure", t);
+                    PlayerVaults.getInstance().getTL().storageLoadError().title().send(player);
                     return;
                 }
-                if (send) {
-                    PlayerVaults.getInstance().getTL().openOtherVault().title().with("vault", arg).with("player", name)
-                            .send(player);
+
+                if (inv == null) {
+                    PlayerVaults.getInstance().getTL().storageLoadError().title().send(player);
+                    PlayerVaults.getInstance().getLogger().warning("Error loading other vault for " + vaultOwner);
+                    return;
                 }
 
-                // Need to set ViewInfo for a third party vault for the opening player.
-                VaultViewInfo info = new VaultViewInfo(vaultOwner, finalNumber, readOnly);
+                InventoryView view = player.openInventory(inv);
+                if (view == null) {
+                    return;
+                }
+
+                if (send) {
+                    PlayerVaults.getInstance().getTL().openOtherVault().title().with(KEY_VAULT, arg)
+                            .with(KEY_PLAYER, resolvedName).send(player);
+                }
+
+                VaultViewInfo info = new VaultViewInfo(vaultOwner, finalNumber, readOnly, raw.scope());
                 PlayerVaults.getInstance().getInVault().put(player.getUniqueId().toString(), info);
-                PlayerVaults.getInstance().getOpenInventories().put(player.getUniqueId().toString(), inv);
-            });
+                PlayerVaults.getInstance().getOpenInventories().put(info.toString(), inv);
+            }, null);
+        }).exceptionally(ex -> {
+            Logger.severe("Unhandled async failure opening other vault " + finalNumber + " for " + vaultOwner + ": " + ex);
+            PlayerVaults.getInstance().getLogger().log(java.util.logging.Level.SEVERE, "Other vault open pipeline failure", ex);
+            return null;
         });
     }
 
@@ -389,7 +481,7 @@ public class VaultOperations {
                             try {
                                 VaultManager.getInstance().deleteVault(player.getUniqueId().toString(), finalNumber);
                                 Bukkit.getScheduler().runTask(PlayerVaults.getInstance(), () -> PlayerVaults
-                                        .getInstance().getTL().deleteVault().title().with("vault", arg).send(player));
+                                        .getInstance().getTL().deleteVault().title().with(KEY_VAULT, arg).send(player));
                             } catch (StorageException e) {
                                 Bukkit.getScheduler().runTask(PlayerVaults.getInstance(), () -> {
                                     PlayerVaults.getInstance().getTL().storageSaveError().title().send(player);
@@ -438,8 +530,8 @@ public class VaultOperations {
                     try {
                         VaultManager.getInstance().deleteVault(holder, finalNumber);
                         Bukkit.getScheduler().runTask(PlayerVaults.getInstance(),
-                                () -> PlayerVaults.getInstance().getTL().deleteOtherVault().title().with("vault", arg)
-                                        .with("player", holder).send(sender));
+                                () -> PlayerVaults.getInstance().getTL().deleteOtherVault().title().with(KEY_VAULT, arg)
+                                        .with(KEY_PLAYER, holder).send(sender));
                     } catch (StorageException e) {
                         Bukkit.getScheduler().runTask(PlayerVaults.getInstance(), () -> {
                             PlayerVaults.getInstance().getTL().storageSaveError().title().send(sender);
@@ -474,7 +566,7 @@ public class VaultOperations {
                     VaultManager.getInstance().deleteAllVaults(holder);
                     Bukkit.getScheduler().runTask(PlayerVaults.getInstance(), () -> {
                         Logger.info(String.format("%s deleted ALL vaults belonging to %s", sender.getName(), holder));
-                        PlayerVaults.getInstance().getTL().deleteOtherVaultAll().title().with("player", holder)
+                        PlayerVaults.getInstance().getTL().deleteOtherVaultAll().title().with(KEY_PLAYER, holder)
                                 .send(sender);
                     });
                 } catch (StorageException e) {
@@ -504,12 +596,12 @@ public class VaultOperations {
 
     private static Map<UUID, PlayerCount> countCache = new ConcurrentHashMap<>();
 
-    private static final int secondsToLive = 2;
+    private static final int SECONDS_TO_LIVE = 2;
 
     public static int countVaults(Player player) {
         UUID uuid = player.getUniqueId();
         PlayerCount count = countCache.get(uuid);
-        if (count != null && count.time().isAfter(Instant.now().plus(secondsToLive, ChronoUnit.SECONDS))) {
+        if (count != null && count.time().isAfter(Instant.now().plus(SECONDS_TO_LIVE, ChronoUnit.SECONDS))) {
             return count.count;
         }
         int vaultCount = 0;
@@ -524,7 +616,7 @@ public class VaultOperations {
             if (countCache.get(uuid) == newCount) {
                 countCache.remove(uuid); // Do a lil cleanup to avoid the world's smallest memory leak
             }
-        }, 20 * secondsToLive + 1);
+        }, 20 * SECONDS_TO_LIVE + 1);
         return vaultCount;
     }
 }

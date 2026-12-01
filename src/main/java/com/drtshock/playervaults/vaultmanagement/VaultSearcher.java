@@ -13,6 +13,8 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.NamespacedKey;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -24,7 +26,7 @@ public class VaultSearcher {
     }
 
     // NBT key to store context on the display item
-    public static final NamespacedKey VAULT_NUMBER_KEY = new NamespacedKey(PlayerVaults.getInstance(),
+    public static final @NonNull NamespacedKey VAULT_NUMBER_KEY = new NamespacedKey(PlayerVaults.getInstance(),
             "search_vault_number");
 
     public static void search(Player player, String query) {
@@ -32,73 +34,75 @@ public class VaultSearcher {
                 Component.text("Searching vaults for '" + query + "'...").color(NamedTextColor.GRAY));
 
         String scope = VaultManager.getInstance().resolveScope(player);
+        java.util.UUID playerUuid = player.getUniqueId();
         PlayerVaults.getInstance().getServer().getScheduler().runTaskAsynchronously(PlayerVaults.getInstance(), () -> {
             try {
-                Set<Integer> vaultNumbers = VaultManager.getInstance().getVaultNumbers(player.getUniqueId().toString(),
-                        scope);
-                List<ItemStack> matches = new ArrayList<>();
-                String lowerQuery = query.toLowerCase();
-
-                // Process vaults asynchronously in batch
+                Set<Integer> vaultNumbers = VaultManager.getInstance().getVaultNumbers(playerUuid.toString(), scope);
                 java.util.Map<Integer, String> vaultsData = VaultManager.getInstance().getStorage()
-                        .loadVaults(player.getUniqueId(), vaultNumbers, scope);
+                        .loadVaults(playerUuid, vaultNumbers, scope);
 
-                for (java.util.Map.Entry<Integer, String> entry : vaultsData.entrySet()) {
-                    int number = entry.getKey();
-                    String data = entry.getValue();
+                player.getScheduler().run(PlayerVaults.getInstance(), task -> {
+                    if (!player.isOnline()) {
+                        return;
+                    }
                     try {
-                        if (data == null)
-                            continue;
+                        List<ItemStack> matches = new ArrayList<>();
+                        String lowerQuery = query.toLowerCase();
 
-                        ItemStack[] contents = CardboardBoxSerialization.fromStorage(data,
-                                player.getUniqueId().toString());
-                        if (contents != null) {
-                            for (ItemStack item : contents) {
-                                if (item != null && item.getType() != Material.AIR) {
-                                    if (matchesItem(item, lowerQuery)) {
-                                        ItemStack displayItem = item.clone();
-                                        ItemMeta meta = displayItem.getItemMeta();
-                                        if (meta != null) {
-                                            List<String> lore = meta.getLore();
-                                            if (lore == null)
-                                                lore = new ArrayList<>();
-                                            lore.add("");
-                                            lore.add(
-                                                    net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
-                                                            .legacySection().serialize(
-                                                                    Component.text("Found in Vault #" + number)
-                                                                            .color(NamedTextColor.GOLD)));
-                                            meta.setLore(lore);
-
-                                            // Store vault number in PDC for easy retrieval
-                                            meta.getPersistentDataContainer().set(VAULT_NUMBER_KEY,
-                                                    PersistentDataType.INTEGER, number);
-
-                                            displayItem.setItemMeta(meta);
-                                            matches.add(displayItem);
+                        for (java.util.Map.Entry<Integer, String> entry : vaultsData.entrySet()) {
+                            int number = entry.getKey();
+                            String data = entry.getValue();
+                            if (data == null)
+                                continue;
+                            try {
+                                ItemStack[] contents = CardboardBoxSerialization.fromStorage(data,
+                                        playerUuid.toString());
+                                if (contents != null) {
+                                    for (ItemStack item : contents) {
+                                        if (item != null && item.getType() != Material.AIR
+                                                && matchesItem(item, lowerQuery)) {
+                                            ItemStack displayItem = item.clone();
+                                            ItemMeta meta = displayItem.getItemMeta();
+                                            if (meta != null) {
+                                                List<Component> lore = meta.lore();
+                                                if (lore == null)
+                                                    lore = new ArrayList<>();
+                                                lore.add(Component.empty());
+                                                lore.add(Component.text("Found in Vault #" + number)
+                                                        .color(NamedTextColor.GOLD));
+                                                meta.lore(lore);
+                                                meta.getPersistentDataContainer().set(VAULT_NUMBER_KEY,
+                                                        PersistentDataType.INTEGER, number);
+                                                displayItem.setItemMeta(meta);
+                                                matches.add(displayItem);
+                                            }
                                         }
                                     }
                                 }
+                            } catch (Throwable t) {
+                                Logger.warn("Error deserializing vault " + number + " during search: " + t.getMessage());
                             }
                         }
-                    } catch (Exception e) {
-                        Logger.warn("Error deserializing vault " + number + " during search: " + e.getMessage());
+
+                        openSearchGUI(player, matches, query);
+                    } catch (Throwable t) {
+                        Logger.severe("Critical error building search results for " + player.getName() + ": " + t);
+                        PlayerVaults.getInstance().getLogger().log(java.util.logging.Level.SEVERE,
+                                "Search GUI failure", t);
+                        ComponentDispatcher.send(player,
+                                Component.text("An error occurred while searching.").color(NamedTextColor.RED));
                     }
-                }
+                }, null);
 
-                // Schedule GUI opening on main thread
-                List<ItemStack> finalMatches = matches;
-                PlayerVaults.getInstance().getServer().getScheduler().runTask(PlayerVaults.getInstance(), () -> {
-                    openSearchGUI(player, finalMatches, query);
-                });
-
-            } catch (Exception e) {
-                Logger.severe("Critical error during search for " + player.getName() + ": " + e.getMessage());
-                e.printStackTrace();
-                PlayerVaults.getInstance().getServer().getScheduler().runTask(PlayerVaults.getInstance(), () -> {
-                    ComponentDispatcher.send(player,
-                            Component.text("An error occurred while searching.").color(NamedTextColor.RED));
-                });
+            } catch (Throwable t) {
+                Logger.severe("Critical error during search for " + player.getName() + ": " + t.getMessage());
+                PlayerVaults.getInstance().getLogger().log(java.util.logging.Level.SEVERE, "Search fetch failure", t);
+                player.getScheduler().run(PlayerVaults.getInstance(), task -> {
+                    if (player.isOnline()) {
+                        ComponentDispatcher.send(player,
+                                Component.text("An error occurred while searching.").color(NamedTextColor.RED));
+                    }
+                }, null);
             }
         });
     }
@@ -110,23 +114,12 @@ public class VaultSearcher {
         if (item.hasItemMeta()) {
             ItemMeta meta = item.getItemMeta();
             if (meta.hasDisplayName()) {
-                // Component usage in modern paper?
-                // We don't have easy Component -> String conversion here properly without NMS
-                // or serializer
-                // But default implementation of toString might help, or usage of getDisplayName
-                // (legacy)
-                // Paper/Adventure APIs:
-                // Let's use getDisplayName() for legacy support/ease, assuming Server has it
-                // (it is deprecated in new Paper but exists)
-                // Or we can check serialized component.
-                // Using item.getI18NDisplayName? No.
-                // Let's stick to Material name and straightforward checks for now.
-                // We can check display name if available.
-                try {
-                    if (meta.getDisplayName().toLowerCase().contains(query)) {
+                Component nameComp = meta.displayName();
+                if (nameComp != null) {
+                    String plainName = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(nameComp);
+                    if (plainName.toLowerCase().contains(query)) {
                         return true;
                     }
-                } catch (Exception ignored) {
                 }
             }
         }
@@ -141,7 +134,10 @@ public class VaultSearcher {
         }
 
         SearchHolder holder = new SearchHolder();
-        Inventory inv = Bukkit.createInventory(holder, 54, "Search: " + query);
+        @Nullable Inventory inv = Bukkit.createInventory(holder, 54, Component.text("Search: " + query));
+        if (inv == null) {
+            return;
+        }
         holder.setInventory(inv);
 
         // Simple pagination? Just first 54 items for now.

@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Set;
 import java.util.UUID;
@@ -119,7 +118,7 @@ public class FileStorageProviderTest {
         // Clean up the temporary directory after each test
         try (var walk = Files.walk(testDirectory.toPath())) {
             walk.sorted(Comparator.reverseOrder())
-                    .map(Path::toFile)
+                    .map(p -> p.toFile())
                     .forEach(file -> {
                         if (!file.delete()) {
                             System.err.println("Failed to delete file: " + file.getAbsolutePath());

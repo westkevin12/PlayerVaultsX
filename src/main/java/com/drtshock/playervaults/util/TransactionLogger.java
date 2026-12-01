@@ -111,7 +111,11 @@ public class TransactionLogger {
             return "null";
         StringBuilder sb = new StringBuilder(item.getType().toString());
         if (item.hasItemMeta() && item.getItemMeta().hasDisplayName()) {
-            sb.append(" (").append(item.getItemMeta().getDisplayName()).append(")");
+            net.kyori.adventure.text.Component nameComp = item.getItemMeta().displayName();
+            if (nameComp != null) {
+                String plainName = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(nameComp);
+                sb.append(" (").append(plainName).append(")");
+            }
         }
         return sb.toString();
     }

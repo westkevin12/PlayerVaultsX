@@ -72,6 +72,12 @@ public class ComponentDispatcher {
     public static void send(CommandSender commandSender, ComponentLike componentLike) {
         Component component = componentLike.asComponent();
 
+        try {
+            commandSender.sendMessage(component);
+            return;
+        } catch (Throwable ignored) {
+        }
+
         if (isPaper) {
             try {
                 Object comp = deserialize.invokeExact(gsonSerializer,

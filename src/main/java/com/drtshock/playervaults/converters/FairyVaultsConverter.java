@@ -28,6 +28,7 @@ import org.bukkit.plugin.Plugin;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.HashMap;
 import java.util.Map;
@@ -36,13 +37,14 @@ import java.util.logging.Level;
 
 public class FairyVaultsConverter implements Converter {
 
+    private static final String FAIRY_VAULTS = "FairyVaults";
+
     @Override
     public Object run(CommandSender sender) {
         PlayerVaults plugin = PlayerVaults.getInstance();
         VaultManager vaultManager = VaultManager.getInstance();
 
-
-        Plugin fairyPlugin = plugin.getServer().getPluginManager().getPlugin("FairyVaults");
+        Plugin fairyPlugin = plugin.getServer().getPluginManager().getPlugin(FAIRY_VAULTS);
         if (fairyPlugin == null) {
             plugin.getLogger().warning("FairyVaults not running. Need it to convert.");
             return -1;
@@ -62,26 +64,17 @@ public class FairyVaultsConverter implements Converter {
 
             Connection connection = (Connection) readOnlyConnection.getClass().getMethod("getUnderlyingConnection").invoke(readOnlyConnection);
 
-            ResultSet results = connection.prepareStatement("select vaults.id as vaultid, vault_users.player_id as playerid,vaults.items as itemset from vaults, vault_users where vault_users.id = vaults.user_id order by vaults.id asc;").executeQuery();
+            try (PreparedStatement preparedStatement = connection.prepareStatement("select vaults.id as vaultid, vault_users.player_id as playerid,vaults.items as itemset from vaults, vault_users where vault_users.id = vaults.user_id order by vaults.id asc;");
+                 ResultSet results = preparedStatement.executeQuery()) {
 
-            Class<?> virtInvClass = Class.forName("de.rexlmanu.fairyvaults.libs.invui.invui.inventory.VirtualInventory");
-            Method deserialize = virtInvClass.getMethod("deserialize", byte[].class);
-            deserialize.setAccessible(true);
-            Method getItems = virtInvClass.getMethod("getUnsafeItems");
-            getItems.setAccessible(true);
+                Class<?> virtInvClass = Class.forName("de.rexlmanu.fairyvaults.libs.invui.invui.inventory.VirtualInventory");
+                Method deserialize = virtInvClass.getMethod("deserialize", byte[].class);
+                Method getItems = virtInvClass.getMethod("getUnsafeItems");
 
-            while (results.next()) {
-                try {
-                    String uuid = results.getString("playerid");
-                    byte[] items = results.getBytes("itemset");
-                    Object virtInv = deserialize.invoke(null, (Object) items);
-                    ItemStack[] itemsStacks = (ItemStack[]) getItems.invoke(virtInv);
-                    Inventory inventory = Bukkit.createInventory(null, items.length % 9 == 0 && items.length < 55 ? items.length : (6 * 9), "Converting!");
-                    inventory.setContents(itemsStacks);
-                    vaultManager.saveVault(inventory, uuid, vaultIds.computeIfAbsent(uuid, k -> new AtomicInteger()).incrementAndGet());
-                    count++;
-                } catch (Exception e) {
-                    plugin.getLogger().log(Level.WARNING, "Invalid data found for vault id: " + results.getInt("vaultid"), e);
+                while (results.next()) {
+                    if (processVaultRow(results, deserialize, getItems, vaultManager, vaultIds, plugin)) {
+                        count++;
+                    }
                 }
             }
         } catch (Exception e) {
@@ -90,16 +83,36 @@ public class FairyVaultsConverter implements Converter {
         }
 
         return count;
+    }
 
+    private boolean processVaultRow(ResultSet results, Method deserialize, Method getItems, VaultManager vaultManager, Map<String, AtomicInteger> vaultIds, PlayerVaults plugin) {
+        try {
+            String uuid = results.getString("playerid");
+            byte[] items = results.getBytes("itemset");
+            Object virtInv = deserialize.invoke(null, items);
+            ItemStack[] itemsStacks = (ItemStack[]) getItems.invoke(virtInv);
+            Inventory inventory = Bukkit.createInventory(null, items.length % 9 == 0 && items.length < 55 ? items.length : (6 * 9), net.kyori.adventure.text.Component.text("Converting!"));
+            inventory.setContents(itemsStacks);
+            vaultManager.saveVault(inventory, uuid, vaultIds.computeIfAbsent(uuid, k -> new AtomicInteger()).incrementAndGet());
+            return true;
+        } catch (Exception e) {
+            try {
+                int vaultId = results.getInt("vaultid");
+                plugin.getLogger().log(Level.WARNING, e, () -> "Invalid data found for vault id: " + vaultId);
+            } catch (Exception _) {
+                plugin.getLogger().log(Level.WARNING, "Invalid data found for vault", e);
+            }
+            return false;
+        }
     }
 
     @Override
     public boolean canConvert() {
-        return Bukkit.getServer().getPluginManager().isPluginEnabled("FairyVaults");
+        return Bukkit.getServer().getPluginManager().isPluginEnabled(FAIRY_VAULTS);
     }
 
     @Override
     public String getName() {
-        return "FairyVaults";
+        return FAIRY_VAULTS;
     }
 }

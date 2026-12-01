@@ -50,12 +50,14 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.format.TextColor;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
-import org.bukkit.ChatColor;
 import org.bukkit.Material;
 import org.bukkit.OfflinePlayer;
-import org.bukkit.Registry;
 import org.bukkit.command.Command;
+import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
+import org.bukkit.command.PluginCommand;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.enchantments.Enchantment;
@@ -115,7 +117,10 @@ public class PlayerVaults extends JavaPlugin {
     private File backupsFolder;
     private File uuidData;
     private File vaultData;
-    private String _versionString;
+    private static final String REPORT_ERROR_MSG = "Please report this error on GitHub @ https://github.com/drtshock/PlayerVaults/";
+    private static final String ENABLED = "enabled";
+    private static final String DISABLED = "disabled";
+    private String versionString;
     private int maxVaultAmountPermTest;
     private Metrics metrics;
     private final Config config = new Config();
@@ -152,7 +157,7 @@ public class PlayerVaults extends JavaPlugin {
         instance = this;
         long start = System.currentTimeMillis();
         long time = System.currentTimeMillis();
-        UpdateCheck update = new UpdateCheck("PlayerVaultsX", this.getDescription().getVersion(),
+        UpdateCheck update = new UpdateCheck("PlayerVaultsX", this.getPluginMeta().getVersion(),
                 this.getServer().getName(), this.getServer().getVersion());
         debug("adventure!", time);
         time = System.currentTimeMillis();
@@ -198,15 +203,15 @@ public class PlayerVaults extends JavaPlugin {
         debug("loaded signs", time);
         time = System.currentTimeMillis();
         update.spigotId = "%%__USER__%%";
-        getCommand("pv").setExecutor(new VaultCommand(this));
-        getCommand("pvdel").setExecutor(new DeleteCommand(this));
-        getCommand("pvconvert").setExecutor(new ConvertCommand(this));
-        getCommand("pvsign").setExecutor(new SignCommand(this));
-        getCommand("pvhelpme").setExecutor(new HelpMeCommand(this));
-        getCommand("pvconsole").setExecutor(new ConsoleCommand(this));
-        getCommand("pvselector").setExecutor(new com.drtshock.playervaults.commands.SelectorCommand(this));
-        getCommand("pvicon").setExecutor(new com.drtshock.playervaults.commands.IconCommand(this));
-        getCommand("pvsearch").setExecutor(new com.drtshock.playervaults.commands.SearchCommand(this));
+        registerCommand("pv", new VaultCommand(this));
+        registerCommand("pvdel", new DeleteCommand(this));
+        registerCommand("pvconvert", new ConvertCommand(this));
+        registerCommand("pvsign", new SignCommand(this));
+        registerCommand("pvhelpme", new HelpMeCommand(this));
+        registerCommand("pvconsole", new ConsoleCommand(this));
+        registerCommand("pvselector", new com.drtshock.playervaults.commands.SelectorCommand(this));
+        registerCommand("pvicon", new com.drtshock.playervaults.commands.IconCommand(this));
+        registerCommand("pvsearch", new com.drtshock.playervaults.commands.SearchCommand(this));
         update.meow = this.getClass().getDeclaredMethods().length;
         debug("registered commands", time);
         time = System.currentTimeMillis();
@@ -224,8 +229,8 @@ public class PlayerVaults extends JavaPlugin {
             getServer().getScheduler().runTaskTimerAsynchronously(this,
                     new com.drtshock.playervaults.tasks.S3Backup(this), 20L * 60L, 20L * 60L * interval);
 
-            getCommand("pvbackup").setExecutor(new com.drtshock.playervaults.commands.BackupCommand(this));
-            getCommand("pvrestore").setExecutor(new com.drtshock.playervaults.commands.RestoreCommand(this));
+            registerCommand("pvbackup", new com.drtshock.playervaults.commands.BackupCommand(this));
+            registerCommand("pvrestore", new com.drtshock.playervaults.commands.RestoreCommand(this));
         }
 
         new BukkitRunnable() {
@@ -245,7 +250,7 @@ public class PlayerVaults extends JavaPlugin {
                 Map<String, Map<String, Integer>> map = new HashMap<>();
                 Map<String, Integer> entry = new HashMap<>();
                 entry.put(!this.useVault ? "none" : EconomyOperations.getName(), 1);
-                map.put(isEconomyEnabled() ? "enabled" : "disabled", entry);
+                map.put(isEconomyEnabled() ? ENABLED : DISABLED, entry);
                 return map;
             });
             if (isEconomyEnabled()) {
@@ -261,7 +266,7 @@ public class PlayerVaults extends JavaPlugin {
                     this.metricsDrillPie("vault_econ_plugins", () -> {
                         Map<String, Map<String, Integer>> map = new HashMap<>();
                         Map<String, Integer> entry = new HashMap<>();
-                        entry.put(plugin.getDescription().getVersion(), 1);
+                        entry.put(plugin.getPluginMeta().getVersion(), 1);
                         map.put(plugin.getName(), entry);
                         return map;
                     });
@@ -277,7 +282,7 @@ public class PlayerVaults extends JavaPlugin {
                 if (plugin == null) {
                     version = "unknown";
                 } else {
-                    version = plugin.getDescription().getVersion();
+                    version = plugin.getPluginMeta().getVersion();
                 }
                 this.metricsDrillPie("vault_perms", () -> {
                     Map<String, Map<String, Integer>> map = new HashMap<>();
@@ -289,9 +294,9 @@ public class PlayerVaults extends JavaPlugin {
             }
         }
 
-        this.metricsSimplePie("signs", () -> getConf().isSigns() ? "enabled" : "disabled");
-        this.metricsSimplePie("cats", () -> HelpMeCommand.likesCats ? "meow" : "purr");
-        this.metricsSimplePie("cleanup", () -> getConf().getPurge().isEnabled() ? "enabled" : "disabled");
+        this.metricsSimplePie("signs", () -> getConf().isSigns() ? ENABLED : DISABLED);
+        this.metricsSimplePie("cats", () -> HelpMeCommand.LIKES_CATS ? "meow" : "purr");
+        this.metricsSimplePie("cleanup", () -> getConf().getPurge().isEnabled() ? ENABLED : DISABLED);
 
         this.metricsDrillPie("block_items", () -> {
             Map<String, Map<String, Integer>> map = new HashMap<>();
@@ -304,19 +309,19 @@ public class PlayerVaults extends JavaPlugin {
             if (entry.isEmpty()) {
                 entry.put("none", 1);
             }
-            map.put(getConf().getItemBlocking().isEnabled() ? "enabled" : "disabled", entry);
+            map.put(getConf().getItemBlocking().isEnabled() ? ENABLED : DISABLED, entry);
             return map;
         });
 
         if (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) {
-            new Papi(this.getDescription().getVersion()).register();
+            new Papi(this.getPluginMeta().getVersion()).register();
             Logger.info("Adding placeholders for PlaceholderAPI!");
         }
 
         Logger.info("Loaded! Took " + (System.currentTimeMillis() - start) + "ms");
 
         this.updateCheck = new Gson().toJson(update);
-        if (!HelpMeCommand.likesCats)
+        if (!HelpMeCommand.LIKES_CATS)
             return;
         new BukkitRunnable() {
             @Override
@@ -374,7 +379,7 @@ public class PlayerVaults extends JavaPlugin {
     }
 
     private Map<String, Map<String, Integer>> metricsPluginInfo(Plugin plugin) {
-        return this.metricsInfo(plugin, () -> plugin.getDescription().getVersion());
+        return this.metricsInfo(plugin, () -> plugin.getPluginMeta().getVersion());
     }
 
     private Map<String, Map<String, Integer>> metricsInfo(Object plugin, Supplier<String> versionGetter) {
@@ -441,13 +446,25 @@ public class PlayerVaults extends JavaPlugin {
         player.closeInventory();
     }
 
+    private void registerCommand(@NonNull String name, @NonNull CommandExecutor executor) {
+        PluginCommand command = getCommand(name);
+        if (command != null) {
+            command.setExecutor(executor);
+        } else {
+            Logger.warn("Command '" + name + "' is missing from plugin.yml and could not be registered.");
+        }
+    }
+
     @Override
-    public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+    public boolean onCommand(@NonNull CommandSender sender, @NonNull Command cmd, @NonNull String label,
+            String @NonNull [] args) {
         if (cmd.getName().equalsIgnoreCase("pvreload")) {
             reloadConfig();
             loadConfig(); // To update blocked materials.
             reloadSigns();
-            sender.sendMessage(ChatColor.GREEN + "Reloaded PlayerVault's configuration and lang files.");
+            ComponentDispatcher.send(sender, net.kyori.adventure.text.Component
+                    .text("Reloaded PlayerVault's configuration and lang files.")
+                    .color(net.kyori.adventure.text.format.NamedTextColor.GREEN));
         }
         return true;
     }
@@ -490,8 +507,11 @@ public class PlayerVaults extends JavaPlugin {
                 }
             }
             boolean badEnch = false;
+            org.bukkit.Registry<Enchantment> enchRegistry = io.papermc.paper.registry.RegistryAccess.registryAccess()
+                    .getRegistry(io.papermc.paper.registry.RegistryKey.ENCHANTMENT);
             for (String s : getConf().getItemBlocking().getEnchantmentsBlocked()) {
-                Enchantment ench = Registry.ENCHANTMENT.match(s);
+                org.bukkit.NamespacedKey key = org.bukkit.NamespacedKey.fromString(s.toLowerCase(java.util.Locale.ENGLISH).contains(":") ? s : "minecraft:" + s.toLowerCase(java.util.Locale.ENGLISH));
+                Enchantment ench = key != null ? enchRegistry.get(key) : null;
                 if (ench != null) {
                     blockedEnchs.add(ench);
                 } else {
@@ -500,8 +520,8 @@ public class PlayerVaults extends JavaPlugin {
                 }
             }
             if (badEnch) {
-                Logger.info("Valid enchantent options: " + Registry.ENCHANTMENT.stream()
-                        .map(e -> e.getKeyOrThrow().getKey()).collect(Collectors.joining(", ")));
+                Logger.info("Valid enchantent options: " + enchRegistry.stream()
+                        .map(e -> e.getKey().getKey()).collect(Collectors.joining(", ")));
             }
         }
         try {
@@ -544,18 +564,20 @@ public class PlayerVaults extends JavaPlugin {
     }
 
     private void loadSigns() {
-        File signs = new File(getDataFolder(), "signs.yml");
-        if (!signs.exists()) {
+        File signsYml = new File(getDataFolder(), "signs.yml");
+        if (!signsYml.exists()) {
             try {
-                signs.createNewFile();
+                if (!signsYml.createNewFile()) {
+                    Logger.warn("Could not create signs.yml");
+                }
             } catch (IOException e) {
                 Logger.severe("PlayerVaults has encountered a fatal error trying to load the signs file.");
-                Logger.severe("Please report this error on GitHub @ https://github.com/drtshock/PlayerVaults/");
+                Logger.severe(REPORT_ERROR_MSG);
                 e.printStackTrace();
             }
         }
-        this.signsFile = signs;
-        this.signs = YamlConfiguration.loadConfiguration(signs);
+        this.signsFile = signsYml;
+        this.signs = YamlConfiguration.loadConfiguration(signsYml);
     }
 
     private void reloadSigns() {
@@ -568,7 +590,7 @@ public class PlayerVaults extends JavaPlugin {
             signs.load(signsFile);
         } catch (IOException | InvalidConfigurationException e) {
             Logger.severe("PlayerVaults has encountered a fatal error trying to reload the signs file.");
-            Logger.severe("Please report this error on GitHub @ https://github.com/drtshock/PlayerVaults/");
+            Logger.severe(REPORT_ERROR_MSG);
             e.printStackTrace();
         }
     }
@@ -599,7 +621,7 @@ public class PlayerVaults extends JavaPlugin {
             signs.save(this.signsFile);
         } catch (IOException e) {
             Logger.severe("PlayerVaults has encountered an error trying to save the signs file.");
-            Logger.severe("Please report this error on GitHub @ https://github.com/drtshock/PlayerVaults/");
+            Logger.severe(REPORT_ERROR_MSG);
             e.printStackTrace();
         }
     }
@@ -693,11 +715,11 @@ public class PlayerVaults extends JavaPlugin {
      * @return Version as raw string
      */
     public String getVersion() {
-        if (_versionString == null) {
+        if (versionString == null) {
             final String name = Bukkit.getServer().getClass().getPackage().getName();
-            _versionString = name.substring(name.lastIndexOf(46) + 1) + ".";
+            versionString = name.substring(name.lastIndexOf(46) + 1) + ".";
         }
-        return _versionString;
+        return versionString;
     }
 
     public int getDefaultVaultRows() {
@@ -789,7 +811,8 @@ public class PlayerVaults extends JavaPlugin {
 
         public Component getComponent() {
             if (component == null) {
-                component = message == null ? null : MiniMessage.miniMessage().deserialize(message);
+                @Nullable String msg = message;
+                component = msg == null ? null : MiniMessage.miniMessage().deserialize(msg);
             }
             return component;
         }
@@ -816,10 +839,9 @@ public class PlayerVaults extends JavaPlugin {
         }
     }
 
-    @SuppressWarnings("null")
     public <T extends Throwable> T addException(T t) {
         if (t == null) {
-            return (T) null;
+            return t;
         }
         if (this.getConf().isDebug()) {
             StringBuilder builder = new StringBuilder();

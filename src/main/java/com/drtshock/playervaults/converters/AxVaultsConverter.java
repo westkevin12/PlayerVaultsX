@@ -64,39 +64,49 @@ public class AxVaultsConverter implements Converter {
             database = getDataStorage.invoke();
 
             Field field = database.getClass().getDeclaredField("conn");
-            field.setAccessible(true);
-
             Object conn = field.get(database);
 
             MethodType typePrepareStatement = MethodType.methodType(PreparedStatement.class, String.class);
             MethodHandle prepareStatement = lookup.findVirtual(conn.getClass(), "prepareStatement", typePrepareStatement);
 
-            try (PreparedStatement statement = (PreparedStatement) prepareStatement.invoke(conn, "SELECT * FROM axvaults_data ORDER BY uuid ASC")) {
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    while (resultSet.next()) {
-                        int id = resultSet.getInt("id");
-                        String uuid = resultSet.getString("uuid");
-                        uuids.add(uuid);
-                        ItemStack[] items;
-                        try (BukkitObjectInputStream dataInput = new BukkitObjectInputStream(resultSet.getBinaryStream("storage"))) {
-                            items = (ItemStack[]) dataInput.readObject();
-                        } catch (Exception e) {
-                            plugin.getLogger().log(Level.WARNING, "Failed to load vault " + id + " for " + uuid, e);
-                            continue;
-                        }
-                        Inventory inventory = Bukkit.createInventory(null, items.length % 9 == 0 ? items.length : (6 * 9), "Converting!");
-                        inventory.setContents(items);
-                        vaultManager.saveVault(inventory, uuid, id);
-                    }
+            try (PreparedStatement statement = (PreparedStatement) prepareStatement.invoke(conn, "SELECT * FROM axvaults_data ORDER BY uuid ASC");
+                 ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    processResultSetRow(resultSet, uuids, vaultManager, plugin);
                 }
             }
-
         } catch (Throwable e) {
             plugin.getLogger().log(Level.SEVERE, "Failed to convert vaults", e);
             return -1;
         }
 
         return uuids.size();
+    }
+
+    private void processResultSetRow(ResultSet resultSet, Set<String> uuids, VaultManager vaultManager, PlayerVaults plugin) {
+        try {
+            int id = resultSet.getInt("id");
+            String uuid = resultSet.getString("uuid");
+            uuids.add(uuid);
+            ItemStack[] items = readItems(resultSet.getBinaryStream("storage"), id, uuid, plugin);
+            if (items == null) {
+                return;
+            }
+            Inventory inventory = Bukkit.createInventory(null, items.length % 9 == 0 ? items.length : (6 * 9), net.kyori.adventure.text.Component.text("Converting!"));
+            inventory.setContents(items);
+            vaultManager.saveVault(inventory, uuid, id);
+        } catch (Exception e) {
+            plugin.getLogger().log(Level.WARNING, "Failed to process vault row", e);
+        }
+    }
+
+    private ItemStack[] readItems(java.io.InputStream stream, int id, String uuid, PlayerVaults plugin) {
+        try (@SuppressWarnings("deprecation") BukkitObjectInputStream dataInput = new BukkitObjectInputStream(stream)) {
+            return (ItemStack[]) dataInput.readObject();
+        } catch (Exception e) {
+            plugin.getLogger().log(Level.WARNING, e, () -> "Failed to load vault " + id + " for " + uuid);
+            return null;
+        }
     }
 
     @Override

@@ -69,38 +69,15 @@ public class AxVaults2Converter implements Converter {
             database = getDataStorage.invoke();
             serializer = serializerClass.getConstructor().newInstance();
 
-            Object conn;
-            try {
-                Field field = database.getClass().getDeclaredField("conn");
-                field.setAccessible(true);
-                conn = field.get(database);
-            } catch (NoSuchFieldException | SecurityException e) {
-                Field field = database.getClass().getDeclaredField("dataSource");
-                field.setAccessible(true);
-                Object hik = field.get(database);
-                conn = hik.getClass().getDeclaredMethod("getConnection").invoke(hik);
-            }
+            Object conn = extractConnection(database);
 
             MethodType typePrepareStatement = MethodType.methodType(PreparedStatement.class, String.class);
             MethodHandle prepareStatement = lookup.findVirtual(conn.getClass(), "prepareStatement", typePrepareStatement);
 
-            try (PreparedStatement statement = (PreparedStatement) prepareStatement.invoke(conn, "SELECT * FROM axvaults_data ORDER BY uuid ASC")) {
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    while (resultSet.next()) {
-                        int id = resultSet.getInt("id");
-                        String uuid = resultSet.getString("uuid");
-                        uuids.add(uuid);
-                        ItemStack[] items;
-                        try {
-                            items = (ItemStack[]) deserialize.invoke(serializer, resultSet.getBytes("storage"));
-                        } catch (Exception e) {
-                            plugin.getLogger().log(Level.WARNING, "Failed to load vault " + id + " for " + uuid, e);
-                            continue;
-                        }
-                        Inventory inventory = Bukkit.createInventory(null, items.length % 9 == 0 ? items.length : (6 * 9), "Converting!");
-                        inventory.setContents(items);
-                        vaultManager.saveVault(inventory, uuid, id);
-                    }
+            try (PreparedStatement statement = (PreparedStatement) prepareStatement.invoke(conn, "SELECT * FROM axvaults_data ORDER BY uuid ASC");
+                 ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    processResultSetRow(resultSet, uuids, deserialize, serializer, vaultManager, plugin);
                 }
             }
 
@@ -110,6 +87,43 @@ public class AxVaults2Converter implements Converter {
         }
 
         return uuids.size();
+    }
+
+    private Object extractConnection(Object database) throws ReflectiveOperationException {
+        try {
+            Field field = database.getClass().getDeclaredField("conn");
+            return field.get(database);
+        } catch (NoSuchFieldException | SecurityException _) {
+            Field field = database.getClass().getDeclaredField("dataSource");
+            Object hik = field.get(database);
+            return hik.getClass().getDeclaredMethod("getConnection").invoke(hik);
+        }
+    }
+
+    private void processResultSetRow(ResultSet resultSet, Set<String> uuids, MethodHandle deserialize, Object serializer, VaultManager vaultManager, PlayerVaults plugin) {
+        try {
+            int id = resultSet.getInt("id");
+            String uuid = resultSet.getString("uuid");
+            uuids.add(uuid);
+            ItemStack[] items = deserializeStorage(deserialize, serializer, resultSet.getBytes("storage"), id, uuid, plugin);
+            if (items.length == 0) {
+                return;
+            }
+            Inventory inventory = Bukkit.createInventory(null, items.length % 9 == 0 ? items.length : (6 * 9), net.kyori.adventure.text.Component.text("Converting!"));
+            inventory.setContents(items);
+            vaultManager.saveVault(inventory, uuid, id);
+        } catch (Exception e) {
+            plugin.getLogger().log(Level.WARNING, "Failed to process vault row", e);
+        }
+    }
+
+    private ItemStack[] deserializeStorage(MethodHandle deserialize, Object serializer, byte[] storageBytes, int id, String uuid, PlayerVaults plugin) {
+        try {
+            return (ItemStack[]) deserialize.invoke(serializer, storageBytes);
+        } catch (Throwable e) {
+            plugin.getLogger().log(Level.WARNING, e, () -> "Failed to load vault " + id + " for " + uuid);
+            return new ItemStack[0];
+        }
     }
 
     @Override

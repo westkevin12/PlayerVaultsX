@@ -14,7 +14,7 @@ import net.kyori.adventure.text.minimessage.tag.resolver.TagResolver;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.command.CommandSender;
 import org.checkerframework.checker.nullness.qual.NonNull;
-import org.checkerframework.checker.nullness.qual.Nullable;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -58,7 +58,7 @@ public class Translation {
                 if (this.map == null) {
                     this.map = ImmutableMap.builder();
                 }
-                this.map.put(key, value);
+                this.map.put(key, value == null ? "" : value);
                 return this;
             }
 
@@ -98,16 +98,32 @@ public class Translation {
 
         private @NonNull Component getComponent(@NonNull String line, @NonNull Map<String, String> map,
                 @Nullable TL title) {
+            @Nullable String effectiveLine = line;
             if (title != null && !title.isEmpty()) {
-                line = title.get(0) + line;
+                @Nullable String prefix = title.get(0);
+                if (prefix != null && effectiveLine != null) {
+                    effectiveLine = prefix + effectiveLine;
+                }
             }
             TagResolver.Builder tagResolverBuilder = TagResolver.builder();
-            TL.plugin.getTL().colorMappings().forEach((k, v) -> {
+            for (Map.Entry<String, String> entry : TL.plugin.getTL().colorMappings().entrySet()) {
+                @Nullable String k = entry.getKey();
+                @Nullable String v = entry.getValue();
+                if (k == null || v == null) {
+                    continue;
+                }
                 TextColor color = v.startsWith("#") ? TextColor.fromHexString(v) : NamedTextColor.NAMES.value(v);
                 tagResolverBuilder.tag(k, Tag.styling(color == null ? NamedTextColor.WHITE : color));
-            });
-            map.forEach((k, v) -> tagResolverBuilder.resolver(Placeholder.unparsed(k, v)));
-            return MiniMessage.miniMessage().deserialize(line, tagResolverBuilder.build());
+            }
+            for (Map.Entry<String, String> entry : map.entrySet()) {
+                @Nullable String k = entry.getKey();
+                @Nullable String v = entry.getValue();
+                if (k != null && v != null) {
+                    tagResolverBuilder.resolver(Placeholder.unparsed(k, v));
+                }
+            }
+            return effectiveLine == null ? Component.empty()
+                    : MiniMessage.miniMessage().deserialize(effectiveLine, tagResolverBuilder.build());
         }
 
         public @NonNull String getLegacy() {
