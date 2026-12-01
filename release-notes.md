@@ -28,9 +28,11 @@ This release brings full **Paper 26.3**, **Java 25**, and **Adventure 5.2** comp
 - **Paper & Adventure 5.2 API Migration**:
   - Replaced deprecated Spigot/Bukkit APIs (`ChatColor`, `Plugin#getDescription()`, `Registry.ENCHANTMENT`, `InventoryView#getTitle()`, string-based `createInventory`/`ItemMeta` names & lore, and `ItemMeta#setCustomModelData`) with native Paper/Adventure `Component`, `PluginMeta`, `RegistryAccess`, and `CustomModelDataComponent` APIs.
   - Dispatched messages natively via `CommandSender#sendMessage(Component)` in `ComponentDispatcher`.
+- **Dependency Updates**:
+  - Updated **MariaDB Connector/J** (`3.5.1` → `3.5.11`), **HikariCP** (`7.0.2` → `7.1.0`), **MongoDB Sync Driver** (`5.1.0` → `5.15.0`), **Typesafe Config** (`1.4.5` → `1.4.10`), **CardboardBox** (`3.0.6` → `3.1.0`), and **PlaceholderAPI** (`2.12.2` → `2.12.3`).
 - **Testing & CI/CD**:
-  - Replaced `MockBukkit-v1.21` with **[MockMC](https://github.com/SecondLifeGaming/MockMC) (`io.github.secondlifegaming:mockmc-v26.3:0.1.3`)**, **JUnit Jupiter `6.0.3`**, and **Maven Surefire `3.5.3`**.
+  - Replaced `MockBukkit-v1.21` with **[MockMC](https://github.com/SecondLifeGaming/MockMC) (`io.github.secondlifegaming:mockmc-v26.3:0.1.3`)**, **JUnit Jupiter `6.1.3`**, **Mockito `5.25.0`**, and **Maven Surefire `3.6.1`**.
   - Added a regression test in `ComplexItemTest` verifying legacy line-wrapped Base64 vault decoding.
-  - Updated `maven-shade-plugin` to `3.6.2` with ASM `9.9.1` for Java 25 bytecode minimization and updated `.github/workflows/deploy.yml` to Temurin JDK 25.
+  - Updated `maven-shade-plugin` (`3.6.2` with ASM `9.11.1`), `maven-compiler-plugin` (`3.16.0`), `maven-jar-plugin` (`3.5.1`), `maven-resources-plugin` (`3.5.0`), `maven-clean-plugin` (`3.5.0`), and `.github/workflows/deploy.yml` to Temurin JDK 25.
 - **Cleanups & Null Safety**:
   - Refactored commands (`VaultCommand`, `HelpMeCommand`, `BackupCommand`, `RestoreCommand`), `MySQLStorageProvider`, `Conversion`, and all vault converters (`AxVaults`, `AxVaults2`, `EnderVaults`, `FairyVaults`, `UniVaults`, `VanillaEnderChest`, `XVaults`), added null-safe command registration in `PlayerVaults`
