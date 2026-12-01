@@ -1,7 +1,7 @@
 name: PlayerVaults
 authors: [drtshock, kashike, mbaxter, westkevin12]
 website: ${project.url}
-description: A modernized version of PlayerVaultsX for 1.21+ with MySQL support.
+description: A modernized version of PlayerVaultsX for Paper 26.3+ with MySQL, MongoDB, Redis, and S3 support.
 
 version: ${project.version}
 main: com.drtshock.playervaults.PlayerVaults

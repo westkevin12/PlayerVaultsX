@@ -30,7 +30,7 @@ Discord server: https://discord.gg/JZcWDEt
 
 
 ### Logs
-*Give use your logs by going to `logs/latest.log`.*
+*Give us your logs by going to `logs/latest.log`.*
 
 
 ### Details

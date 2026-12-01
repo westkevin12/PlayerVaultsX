@@ -4,8 +4,9 @@ This release brings full **Paper 26.3**, **Java 25**, and **Adventure 5.2** comp
 
 ## 🚨 Breaking Requirements
 
-- **Server**: Now targets **Paper `26.3+`** (compiled against `paper-api:26.3.build.272-stable` and Adventure `5.2.0`).
+- **Server**: Now targets **Paper `26.3+`** (compiled against `paper-api:26.3.build.272-stable` and Adventure `5.2.0`), **dropping Minecraft 1.21 and Spigot support**.
 - **Java**: Requires **Java 25+** (updated Maven compiler release and GitHub Actions CI/CD to Temurin JDK 25).
+- **Still on 1.21.x / Java 21?** Stay on **[v1.0.3](https://github.com/westkevin12/PlayerVaultsX/releases/tag/v1.0.3)**, which is the final release supporting Minecraft 1.21.x and Java 21.
 
 ## 🐛 Critical Fixes (Paper 26.3 Vault Opening & Serialization)
 

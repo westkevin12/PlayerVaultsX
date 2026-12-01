@@ -7,7 +7,15 @@
 
 > [!IMPORTANT]
 > **Modern Paper 26.3+ Architecture**
-> This fork modernizes the original PlayerVaultsX for **Paper 26.3+** and **Java 25**. It removes legacy Spigot/SnakeYAML technical debt in favor of native Paper APIs, Adventure 5 Components, entity-scheduler-safe vault loading, and database-backed network reliability.
+> Starting with **v1.0.4**, PlayerVaultsX targets **Paper 26.3+** and **Java 25+** (dropping Minecraft 1.21 / Spigot support). If you are running Minecraft **1.21.x** or **Java 21**, use **[v1.0.3](https://github.com/westkevin12/PlayerVaultsX/releases/tag/v1.0.3)**.
+
+## 📋 Version Support
+
+| PlayerVaultsX Version | Server Software | Minecraft Version | Java Version | Status |
+| --- | --- | --- | --- | --- |
+| **1.0.4+** | Paper (and forks) | **26.3+** | **Java 25+** | ✅ Active |
+| **1.0.3** | Paper / Spigot | **1.21.x** (up to 1.21.11) | **Java 21+** | 🧊 Final 1.21 release |
+| **< 1.0.3** | Paper / Spigot | 1.21.x | Java 21+ | ❌ Unsupported |
 
 ## 🚀 Why this Fork?
 
@@ -46,36 +54,45 @@ graph LR
 
 ### Database Configuration (Recommended for Networks)
 
-To move away from legacy `.yml` storage, set your provider to `mysql`:
+To move away from legacy `.yml` storage, configure `storageType` and the `mysql` section in `config.conf`:
 
 ```hocon
 storage {
-  type = "mysql"
-  host = "localhost"
-  port = 3306
-  database = "playervaults"
-  username = "vault_admin"
-  password = "secure_password"
+  storageType = "mysql"
+  mysql {
+    host = "localhost"
+    port = 3306
+    database = "playervaults"
+    username = "vault_admin"
+    password = "secure_password"
+    useSSL = false
+  }
 }
 ```
 
+Supported `storageType` values: `flatfile`, `mysql`, `mongodb` (with optional `storage.redis`, `storage.s3`, and `storage.scoping` blocks).
+
 ## 🔄 Migration
 
-Upgrading from a legacy version? Check out our [Migration Guide](MIGRATION.md) for instructions on moving your data to MySQL safely. Existing vaults serialized with older versions (including line-wrapped Base64 data) load automatically with no manual migration required.
+Upgrading from a legacy version? Check out our [Migration Guide](MIGRATION.md) for instructions on moving your data to MySQL or MongoDB safely. Existing vaults serialized with older versions (including line-wrapped Base64 data) load automatically with no manual migration required.
 
 ## ⌨️ Commands & Permissions
 
-| Command             | Permission                      | Purpose                             |
-| ------------------- | ------------------------------- | ----------------------------------- |
-| `/pv <#>`           | `playervaults.amount.<#>`       | Open a specific vault.              |
-| `/pv <user> <#>`    | `playervaults.admin`            | View/Edit another player's vault.   |
-| `/pv <u...> -r`     | `playervaults.admin`            | **ReadOnly** Inspector Mode.        |
-| `/pv ui`            | `playervaults.commands.selector`| Open the Visual Vault Selector GUI. |
-| `/pv icon <#>`      | `playervaults.commands.icon`    | Set a custom icon for your vault.   |
-| `/pv search <text>` | `playervaults.commands.search`  | Search for items across all vaults. |
-| `/pvdel <#>`        | `playervaults.delete`           | Wipe a vault's contents.            |
-| `/pv unlock <u...>` | `playervaults.admin`            | Force unlock a specific vault.      |
-| `/pvconvert`        | `playervaults.convert`          | Migrate data (e.g., `EnderChest`).  |
+| Command                          | Permission                       | Purpose                                      |
+| -------------------------------- | -------------------------------- | -------------------------------------------- |
+| `/pv <#>`                        | `playervaults.amount.<#>`        | Open a specific vault (requires `commands.use`). |
+| `/pv <user> <#>`                 | `playervaults.admin`             | View/Edit another player's vault.            |
+| `/pv <user> <#> -r`              | `playervaults.admin`             | **Read-Only** inspector mode (`-r`, `-i`, `inspect`). |
+| `/pv <user> list`                | `playervaults.admin`             | List a player's existing vault numbers.      |
+| `/pv ui` (or `/pvselector`)      | `playervaults.commands.selector` | Open the Visual Vault Selector GUI.          |
+| `/pv icon <#>` (or `/pvicon`)    | `playervaults.commands.icon`     | Set a custom icon for your vault.            |
+| `/pv search <text>` (`/pvsearch`)| `playervaults.commands.search`   | Search for items across all vaults.          |
+| `/pvdel <#>`                     | `playervaults.delete`            | Wipe a vault's contents.                     |
+| `/pv unlock <user> <#>`          | `playervaults.admin`             | Force unlock a specific vault lock.          |
+| `/pvsign`                        | `playervaults.signs.set`         | Create/manage vault signs.                   |
+| `/pvconvert <plugin \| storage>` | `playervaults.convert`           | Convert other vault plugins or storage backends. |
+| `/pvbackup` / `/pvrestore`       | `playervaults.admin`             | Trigger or list/download S3 backups.         |
+| `/pvreload`                      | `playervaults.admin`             | Reload configuration, language, and signs.   |
 
 ## 🏗 Building & Testing
 
