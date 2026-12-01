@@ -23,6 +23,7 @@ import com.drtshock.playervaults.vaultmanagement.VaultManager;
 import org.bukkit.Bukkit;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.command.CommandSender;
+import org.bukkit.entity.Player;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
 
@@ -134,28 +135,12 @@ public class VanillaEnderChestConverter implements Converter {
                     // `player.getPlayer()` is null, I will skip/log.
                     // This is a known limitation of vanilla data migration without NMS.
 
-                    if (player.getPlayer() != null) {
-                        Inventory enderChest = player.getPlayer().getEnderChest();
-                        // Check if empty
-                        boolean empty = true;
-                        for (ItemStack item : enderChest.getContents()) {
-                            if (item != null) {
-                                empty = false;
-                                break;
-                            }
-                        }
-
-                        if (!empty) {
-                            // Save to Vault 1
-                            vaults.saveVault(enderChest, player.getUniqueId().toString(), 1);
-                            convertedVaults++;
-                            convertedAccounts++;
-                        }
+                    if (processPlayer(player, vaults)) {
+                        convertedVaults++;
+                        convertedAccounts++;
                     }
-
                 } catch (Exception e) {
-                    plugin.getLogger().warning("Failed to convert EnderChest for " + player.getName());
-                    e.printStackTrace();
+                    plugin.getLogger().log(java.util.logging.Level.WARNING, e, () -> "Failed to convert EnderChest for " + player.getName());
                 }
             }
         }
@@ -164,6 +149,28 @@ public class VanillaEnderChestConverter implements Converter {
         results.put("convertedVaults", convertedVaults);
         results.put("affectedPlayers", convertedAccounts);
         return results;
+    }
+
+    private boolean processPlayer(OfflinePlayer player, VaultManager vaults) {
+        Player onlinePlayer = player.getPlayer();
+        if (onlinePlayer == null) {
+            return false;
+        }
+
+        Inventory enderChest = onlinePlayer.getEnderChest();
+        boolean empty = true;
+        for (ItemStack item : enderChest.getContents()) {
+            if (item != null) {
+                empty = false;
+                break;
+            }
+        }
+
+        if (!empty) {
+            vaults.saveVault(enderChest, player.getUniqueId().toString(), 1);
+            return true;
+        }
+        return false;
     }
 
     @Override

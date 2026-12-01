@@ -28,7 +28,6 @@ import com.drtshock.playervaults.vaultmanagement.VaultViewInfo;
 import org.bukkit.Bukkit;
 import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.EntityType;
-import org.bukkit.entity.HumanEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -42,11 +41,11 @@ import org.bukkit.event.player.PlayerQuitEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.inventory.Inventory;
 import org.bukkit.inventory.ItemStack;
+import org.jspecify.annotations.NonNull;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -85,16 +84,16 @@ public class Listeners implements Listener {
                     vaultManager.discardSnapshot(info.getVaultName(), info.getNumber(), info.getScope());
                 } else {
                     PlayerVaults.debug("Saving!");
-                    vaultManager.saveVault(inv, info.getVaultName(), info.getNumber());
+                    vaultManager.saveVault(inv, info.getVaultName(), info.getNumber(), info.getScope());
                 }
                 plugin.getOpenInventories().remove(info.toString());
             } else {
                 if (badDay) {
                     PlayerVaults.getInstance().getLogger().severe("Viewers size >0: " + inventory.getViewers().stream()
-                            .map(HumanEntity::getName).collect(Collectors.joining(", ")));
+                            .map(h -> h.getName()).collect(Collectors.joining(", ")));
                 }
                 PlayerVaults.debug("Other viewers found, not saving! "
-                        + inventory.getViewers().stream().map(HumanEntity::getName).collect(Collectors.joining(" ")));
+                        + inventory.getViewers().stream().map(h -> h.getName()).collect(Collectors.joining(" ")));
             }
         }
     }
@@ -139,54 +138,41 @@ public class Listeners implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onClick(InventoryClickEvent event) {
-        if (!(event.getWhoClicked() instanceof Player)) {
+        if (!(event.getWhoClicked() instanceof Player player)) {
             return;
         }
 
-        Player player = (Player) event.getWhoClicked();
-
         Inventory clickedInventory = event.getClickedInventory();
-        // If they click outside, or in their own inventory while a read-only vault is
-        // open, be careful.
-        // But mainly we care about preventing modification of the vault.
-        // Actually, if a read-only vault is open, we should probably prevent ALL clicks
-        // in the top inventory.
-
         VaultViewInfo info = PlayerVaults.getInstance().getInVault().get(player.getUniqueId().toString());
-        if (info != null) {
-            String inventoryTitle = event.getView().getTitle();
-            String title = this.plugin.getVaultTitle(String.valueOf(info.getNumber()));
+        if (info == null) {
+            return;
+        }
 
-            // If they are viewing a vault
-            if (inventoryTitle.equalsIgnoreCase(title)) {
+        if (!isViewingVault(event.getView(), info)) {
+            return;
+        }
 
-                // Read-Only Check
-                if (info.isReadOnly()) {
-                    event.setCancelled(true);
-                    return;
-                }
+        if (info.isReadOnly()) {
+            event.setCancelled(true);
+            return;
+        }
 
-                if (clickedInventory != null) {
-                    ItemStack[] items = new ItemStack[2];
-                    items[0] = event.getCurrentItem();
-                    if (event.getHotbarButton() > -1
-                            && event.getWhoClicked().getInventory().getItem(event.getHotbarButton()) != null) {
-                        items[1] = event.getWhoClicked().getInventory().getItem(event.getHotbarButton());
-                    }
-                    if (event.getClick().name().equals("SWAP_OFFHAND")) {
-                        items[1] = event.getWhoClicked().getInventory().getItemInOffHand();
-                    }
+        if (clickedInventory != null) {
+            List<ItemStack> items = new ArrayList<>();
+            items.add(event.getCurrentItem());
+            if (event.getHotbarButton() > -1
+                    && player.getInventory().getItem(event.getHotbarButton()) != null) {
+                items.add(player.getInventory().getItem(event.getHotbarButton()));
+            }
+            if ("SWAP_OFFHAND".equals(event.getClick().name())) {
+                items.add(player.getInventory().getItemInOffHand());
+            }
 
-                    if (!player.hasPermission(Permission.BYPASS_BLOCKED_ITEMS)) {
-                        for (ItemStack item : items) {
-                            if (item == null) {
-                                continue;
-                            }
-                            if (this.isBlocked(player, item, info)) {
-                                event.setCancelled(true);
-                                return;
-                            }
-                        }
+            if (!player.hasPermission(Permission.BYPASS_BLOCKED_ITEMS)) {
+                for (ItemStack item : items) {
+                    if (item != null && this.isBlocked(player, item, info)) {
+                        event.setCancelled(true);
+                        return;
                     }
                 }
             }
@@ -195,49 +181,54 @@ public class Listeners implements Listener {
 
     @EventHandler(ignoreCancelled = true)
     public void onDrag(InventoryDragEvent event) {
-        if (!(event.getWhoClicked() instanceof Player)) {
+        if (!(event.getWhoClicked() instanceof Player player)) {
             return;
         }
 
-        Player player = (Player) event.getWhoClicked();
-
         VaultViewInfo info = PlayerVaults.getInstance().getInVault().get(player.getUniqueId().toString());
-        if (info != null) {
-            String inventoryTitle = event.getView().getTitle();
-            String title = this.plugin.getVaultTitle(String.valueOf(info.getNumber()));
+        if (info == null) {
+            return;
+        }
 
-            if (inventoryTitle != null && inventoryTitle.equalsIgnoreCase(title)) {
-                // Read-Only Check
-                if (info.isReadOnly()) {
-                    event.setCancelled(true);
-                    return;
-                }
+        if (isViewingVault(event.getView(), info)) {
+            if (info.isReadOnly()) {
+                event.setCancelled(true);
+                return;
+            }
 
-                if (event.getNewItems() != null) {
-                    if (!player.hasPermission(Permission.BYPASS_BLOCKED_ITEMS)) {
-                        for (ItemStack item : event.getNewItems().values()) {
-                            if (this.isBlocked(player, item, info)) {
-                                event.setCancelled(true);
-                                return;
-                            }
-                        }
+            if (event.getNewItems() != null && !player.hasPermission(Permission.BYPASS_BLOCKED_ITEMS)) {
+                for (ItemStack item : event.getNewItems().values()) {
+                    if (this.isBlocked(player, item, info)) {
+                        event.setCancelled(true);
+                        return;
                     }
                 }
             }
         }
     }
 
+    private boolean isViewingVault(org.bukkit.inventory.InventoryView view, VaultViewInfo info) {
+        if (view.getTopInventory().getHolder() instanceof VaultHolder) {
+            return true;
+        }
+        net.kyori.adventure.text.Component titleComponent = view.title();
+        String inventoryTitle = net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer
+                .legacySection().serialize(titleComponent != null ? titleComponent : net.kyori.adventure.text.Component.empty());
+        String title = this.plugin.getVaultTitle(String.valueOf(info.getNumber()));
+        return inventoryTitle.equalsIgnoreCase(title);
+    }
+
     private boolean isBlocked(Player player, ItemStack item, VaultViewInfo info) {
         List<BlacklistedItemEvent.Reason> reasons = new ArrayList<>();
-        Map<BlacklistedItemEvent.Reason, Translation.TL.Builder> responses = new HashMap<>();
+        var responses = new EnumMap<BlacklistedItemEvent.@NonNull Reason, Translation.TL.Builder>(BlacklistedItemEvent.Reason.class);
         if (PlayerVaults.getInstance().isBlockWithModelData() && item.hasItemMeta()
-                && item.getItemMeta().getCustomModelDataComponent() != null) {
+                && item.getItemMeta().hasCustomModelDataComponent()) {
             reasons.add(BlacklistedItemEvent.Reason.HAS_MODEL_DATA);
             responses.put(BlacklistedItemEvent.Reason.HAS_MODEL_DATA,
                     this.plugin.getTL().blockedItemWithModelData().title());
         }
         if (PlayerVaults.getInstance().isBlockWithoutModelData()
-                && (!item.hasItemMeta() || item.getItemMeta().getCustomModelDataComponent() == null)) {
+                && (!item.hasItemMeta() || !item.getItemMeta().hasCustomModelDataComponent())) {
             reasons.add(BlacklistedItemEvent.Reason.HAS_NO_MODEL_DATA);
             responses.put(BlacklistedItemEvent.Reason.HAS_NO_MODEL_DATA,
                     this.plugin.getTL().blockedItemWithoutModelData().title());

@@ -18,6 +18,28 @@ public class MySQLStorageProvider implements StorageProvider {
 
     private HikariDataSource dataSource;
 
+    private static final String GLOBAL_SCOPE = "global";
+    private static final String PROBE_ICON_SQL = "SELECT icon_data FROM player_vaults LIMIT 1";
+    private static final String PROBE_SCOPE_SQL = "SELECT scope FROM player_vaults LIMIT 1";
+
+    private static String scopeOrGlobal(String scope) {
+        return scope == null || scope.isEmpty() ? GLOBAL_SCOPE : scope;
+    }
+
+    /**
+     * Probes whether a known column exists on player_vaults. Returns false if the SELECT fails.
+     */
+    private static boolean columnExists(Connection connection, String column) {
+        String sql = "scope".equals(column) ? PROBE_SCOPE_SQL : PROBE_ICON_SQL;
+        try (PreparedStatement ps = connection.prepareStatement(sql)) {
+            ps.execute();
+            return true;
+        } catch (SQLException _) {
+            // Column likely missing
+            return false;
+        }
+    }
+
     @Override
     public void initialize() {
         Config.Storage.MySQL mysqlConfig = PlayerVaults.getInstance().getConf().getStorage().getMySQL();
@@ -45,13 +67,7 @@ public class MySQLStorageProvider implements StorageProvider {
 
         // Migration: check if icon_data exists
         try (Connection connection = dataSource.getConnection()) {
-            boolean iconExists = false;
-            try (PreparedStatement ps = connection.prepareStatement("SELECT icon_data FROM player_vaults LIMIT 1");
-                    ResultSet rs = ps.executeQuery()) {
-                iconExists = true;
-            } catch (SQLException e) {
-                // Ignore, column likely missing
-            }
+            boolean iconExists = columnExists(connection, "icon_data");
 
             if (!iconExists) {
                 try (PreparedStatement ps = connection.prepareStatement(SQLStatements.ALTER_TABLE_ADD_ICON)) {
@@ -70,13 +86,7 @@ public class MySQLStorageProvider implements StorageProvider {
 
         // Migration: check if scope exists using SELECT
         try (Connection connection = dataSource.getConnection()) {
-            boolean scopeExists = false;
-            try (PreparedStatement ps = connection.prepareStatement("SELECT scope FROM player_vaults LIMIT 1");
-                    ResultSet rs = ps.executeQuery()) {
-                scopeExists = true;
-            } catch (SQLException e) {
-                // Column likely doesn't exist
-            }
+            boolean scopeExists = columnExists(connection, "scope");
 
             if (!scopeExists) {
                 com.drtshock.playervaults.util.Logger.info("Migrating player_vaults table to include scope column...");
@@ -138,7 +148,7 @@ public class MySQLStorageProvider implements StorageProvider {
             ps.setString(1, playerUUID.toString());
             ps.setInt(2, vaultId);
             ps.setString(3, inventoryData);
-            ps.setString(4, scope == null || scope.isEmpty() ? "global" : scope);
+            ps.setString(4, scopeOrGlobal(scope));
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new StorageException("Failed to save vault for " + playerUUID, e);
@@ -151,7 +161,7 @@ public class MySQLStorageProvider implements StorageProvider {
                 PreparedStatement ps = connection.prepareStatement(SQLStatements.SELECT_VAULT)) {
             ps.setString(1, playerUUID.toString());
             ps.setInt(2, vaultId);
-            ps.setString(3, scope == null || scope.isEmpty() ? "global" : scope);
+            ps.setString(3, scopeOrGlobal(scope));
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
                     return rs.getString("inventory_data");
@@ -182,7 +192,7 @@ public class MySQLStorageProvider implements StorageProvider {
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement ps = connection.prepareStatement(sql)) {
             ps.setString(1, playerUUID.toString());
-            ps.setString(2, scope == null || scope.isEmpty() ? "global" : scope);
+            ps.setString(2, scopeOrGlobal(scope));
 
             int index = 3;
             for (Integer id : vaultIds) {
@@ -206,7 +216,7 @@ public class MySQLStorageProvider implements StorageProvider {
                 PreparedStatement ps = connection.prepareStatement(SQLStatements.DELETE_VAULT)) {
             ps.setString(1, playerUUID.toString());
             ps.setInt(2, vaultId);
-            ps.setString(3, scope == null || scope.isEmpty() ? "global" : scope);
+            ps.setString(3, scopeOrGlobal(scope));
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new StorageException("Failed to delete vault for " + playerUUID, e);
@@ -218,7 +228,7 @@ public class MySQLStorageProvider implements StorageProvider {
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement ps = connection.prepareStatement(SQLStatements.DELETE_ALL_VAULTS)) {
             ps.setString(1, playerUUID.toString());
-            ps.setString(2, scope == null || scope.isEmpty() ? "global" : scope);
+            ps.setString(2, scopeOrGlobal(scope));
             ps.executeUpdate();
         } catch (SQLException e) {
             throw new StorageException("Failed to delete all vaults for " + playerUUID, e);
@@ -231,7 +241,7 @@ public class MySQLStorageProvider implements StorageProvider {
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement ps = connection.prepareStatement(SQLStatements.SELECT_VAULT_NUMBERS)) {
             ps.setString(1, playerUUID.toString());
-            ps.setString(2, scope == null || scope.isEmpty() ? "global" : scope);
+            ps.setString(2, scopeOrGlobal(scope));
             try (ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     vaults.add(rs.getInt("vault_id"));
@@ -249,7 +259,7 @@ public class MySQLStorageProvider implements StorageProvider {
                 PreparedStatement ps = connection.prepareStatement(SQLStatements.CHECK_VAULT_EXISTS)) {
             ps.setString(1, playerUUID.toString());
             ps.setInt(2, vaultId);
-            ps.setString(3, scope == null || scope.isEmpty() ? "global" : scope);
+            ps.setString(3, scopeOrGlobal(scope));
             try (ResultSet rs = ps.executeQuery()) {
                 return rs.next();
             }
@@ -295,7 +305,7 @@ public class MySQLStorageProvider implements StorageProvider {
                         ps.setString(1, playerEntry.getKey().toString());
                         ps.setInt(2, vaultEntry.getKey());
                         ps.setString(3, vaultEntry.getValue());
-                        ps.setString(4, scope == null || scope.isEmpty() ? "global" : scope);
+                        ps.setString(4, scopeOrGlobal(scope));
                         ps.addBatch();
                     }
                 }
@@ -328,7 +338,7 @@ public class MySQLStorageProvider implements StorageProvider {
 
     @Override
     public void saveVaultIcon(UUID playerUUID, int vaultId, String iconData, String scope) throws StorageException {
-        String scopeVal = (scope == null || scope.isEmpty()) ? "global" : scope;
+        String scopeVal = scopeOrGlobal(scope);
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement ps = connection.prepareStatement(SQLStatements.UPDATE_VAULT_ICON)) {
             ps.setString(1, iconData);
@@ -357,7 +367,7 @@ public class MySQLStorageProvider implements StorageProvider {
 
     @Override
     public String loadVaultIcon(UUID playerUUID, int vaultId, String scope) throws StorageException {
-        String scopeVal = (scope == null || scope.isEmpty()) ? "global" : scope;
+        String scopeVal = scopeOrGlobal(scope);
         try (Connection connection = dataSource.getConnection();
                 PreparedStatement ps = connection.prepareStatement(SQLStatements.SELECT_VAULT_ICON)) {
             ps.setString(1, playerUUID.toString());

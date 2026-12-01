@@ -6,16 +6,17 @@ Thank you for your interest in contributing to the modern fork of PlayerVaultsX!
 
 To maintain the performance and stability goals of this fork, all contributions must adhere to the following strict standards:
 
-1.  **Java 21 Native**: Use modern Java features (Switch Expressions, Records, Pattern Matching) where appropriate. We do not support Java 8/11/17.
-2.  **No `sun.misc.Unsafe`**: We have fully removed internal JVM dependency usage. Do not re-introduce it.
-3.  **Strategy Pattern**: If touching the storage layer, you **must** implement the `StorageProvider` interface properly. Do not hardcode SQL or File logic in the core plugin classes.
-4.  **Adventure API**: All user-facing text must use the [Adventure](https://docs.advntr.dev/) library (MiniMessage) for formatting. Legacy `ChatColor` is deprecated.
+1.  **Java 25 & Paper 26.3+ Native**: Use modern Java 25 and Paper API features (Records, Pattern Matching, Entity Schedulers) where appropriate.
+2.  **No Unsafe / Removed Internals**: Do not introduce `sun.misc.Unsafe`, legacy `ChatColor`, or SnakeYAML's removed `Base64Coder` (use `java.util.Base64`).
+3.  **Thread Safety**: Run only raw storage I/O asynchronously; perform Bukkit/Paper inventory creation, `ItemStack` deserialization, and UI opening on the player's entity scheduler (`player.getScheduler()`).
+4.  **Strategy Pattern**: If touching the storage layer, you **must** implement the `StorageProvider` interface properly. Do not hardcode SQL or File logic in the core plugin classes.
+5.  **Adventure 5 API**: All user-facing text must use the [Adventure](https://docs.advntr.dev/) library (MiniMessage / Components) for formatting.
 
 ## 🛠 Setup
 
 1.  Fork the repo.
-2.  Open in IDE.
-3.  Run `mvn clean install` to verify the build.
+2.  Open in IDE with **JDK 25**.
+3.  Run `mvn clean verify` to compile and run the test suite (powered by [MockMC](https://github.com/SecondLifeGaming/MockMC)).
 
 ## 🚀 Pull Request Process
 

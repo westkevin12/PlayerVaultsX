@@ -5,6 +5,7 @@ import org.bukkit.conversations.Prompt;
 import org.bukkit.conversations.StringPrompt;
 import org.bukkit.entity.Player;
 
+@SuppressWarnings("removal")
 public class SearchPrompt extends StringPrompt {
 
     @Override

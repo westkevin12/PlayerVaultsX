@@ -209,7 +209,7 @@ public class Metrics {
         JsonObject data = new JsonObject();
 
         String pluginName = "PlayerVaultsX";
-        String pluginVersion = plugin.getDescription().getVersion();
+        String pluginVersion = plugin.getPluginMeta().getVersion();
 
         data.addProperty("pluginName", pluginName); // Append the name of the plugin
         data.addProperty("id", pluginId); // Append the id of the plugin

@@ -23,7 +23,11 @@ import com.drtshock.playervaults.config.file.Config;
 import com.drtshock.playervaults.storage.StorageProvider;
 import com.drtshock.playervaults.storage.StorageException;
 import com.drtshock.playervaults.util.Logger;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.bukkit.OfflinePlayer;
 import org.bukkit.entity.Player;
 import com.drtshock.playervaults.util.TransactionLogger;
@@ -120,14 +124,26 @@ public class VaultManager {
      */
     public void saveVault(Inventory inventory, String target, int number) {
         String scope = "global";
-        if (inventory.getHolder() instanceof VaultHolder) {
-            scope = ((VaultHolder) inventory.getHolder()).getScope();
+        if (inventory.getHolder() instanceof VaultHolder vaultHolder) {
+            scope = vaultHolder.getScope();
         } else {
             // Fallback: Try to resolve from online player if available
-            Player p = Bukkit.getPlayer(target);
+            Player p = null;
+            try {
+                p = Bukkit.getPlayer(UUID.fromString(target));
+            } catch (IllegalArgumentException ignored) {
+                p = Bukkit.getPlayer(target);
+            }
             if (p != null) {
                 scope = resolveScope(p);
             }
+        }
+        saveVault(inventory, target, number, scope);
+    }
+
+    public void saveVault(Inventory inventory, String target, int number, String scope) {
+        if (scope == null || scope.isEmpty()) {
+            scope = "global";
         }
 
         String key = target + " " + number + " " + scope;
@@ -183,64 +199,161 @@ public class VaultManager {
      * @param player The holder of the vault.
      * @param number The vault number.
      */
-    public record LoadedVault(Inventory inventory, boolean existed) {
+    public record LoadedVault(@NonNull Inventory inventory, boolean existed) {
     }
 
-    public LoadedVault loadOwnVaultWithStatus(Player player, int number, int size) {
+    public enum RawVaultStatus {
+        OK,
+        LOCKED,
+        ERROR
+    }
+
+    public record RawVaultData(RawVaultStatus status, String data, String scope, Inventory alreadyOpen) {
+    }
+
+    private static Component parseTitle(String title) {
+        if (title == null || title.isEmpty()) {
+            return Component.empty();
+        }
+        return LegacyComponentSerializer.legacySection().deserialize(title);
+    }
+
+    /**
+     * Performs only storage I/O (safe to call asynchronously) to fetch raw vault data for a player's own vault.
+     */
+    public @NonNull RawVaultData fetchOwnVaultData(UUID playerUuid, String playerName, int number, String scope) {
+        if (scope == null || scope.isEmpty()) {
+            scope = "global";
+        }
+        Logger.debug("Fetching self vault data for " + playerName + " (" + playerUuid + ") scope: " + scope);
+
+        if (!storage.attemptLock(playerUuid, number, scope)) {
+            return new RawVaultData(RawVaultStatus.LOCKED, null, scope, null);
+        }
+
+        try {
+            String data = storage.loadVault(playerUuid, number, scope);
+            return new RawVaultData(RawVaultStatus.OK, data, scope, null);
+        } catch (StorageException e) {
+            Logger.severe("Error loading own vault for player " + playerName + " vault " + number + " scope "
+                    + scope + ": "
+                    + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()));
+            storage.unlock(playerUuid, number, scope);
+            return new RawVaultData(RawVaultStatus.ERROR, null, scope, null);
+        }
+    }
+
+    /**
+     * Builds the Bukkit Inventory and deserializes items on the main/entity thread from raw storage data.
+     */
+    public @Nullable LoadedVault buildOwnVaultInventory(UUID playerUuid, int number, int size, String scope, String data) {
         if (size % 9 != 0) {
             size = PlayerVaults.getInstance().getDefaultVaultSize();
         }
+        if (scope == null || scope.isEmpty()) {
+            scope = "global";
+        }
 
-        String scope = resolveScope(player);
-        Logger.debug("Loading self vault for " + player.getName() + " (" + player.getUniqueId() + ") scope: " + scope);
+        VaultViewInfo info = new VaultViewInfo(playerUuid.toString(), number, scope);
+        @Nullable Inventory existing = PlayerVaults.getInstance().getOpenInventories().get(info.toString());
+        if (existing != null) {
+            return new LoadedVault(existing, true);
+        }
 
         String title = PlayerVaults.getInstance().getVaultTitle(String.valueOf(number));
-        VaultViewInfo info = new VaultViewInfo(player.getUniqueId().toString(), number, scope);
-        if (PlayerVaults.getInstance().getOpenInventories().containsKey(info.toString())) {
-            Logger.debug("Already open");
-            return new LoadedVault(PlayerVaults.getInstance().getOpenInventories().get(info.toString()), true);
-        }
-
         VaultHolder vaultHolder = new VaultHolder(number, scope);
 
-        // Attempt to acquire lock
-        if (!storage.attemptLock(player.getUniqueId(), number, scope)) {
-            // Lock failed
-            com.drtshock.playervaults.util.ComponentDispatcher.send(player,
-                    net.kyori.adventure.text.Component.text("Vault is currently locked by another session.")
-                            .color(net.kyori.adventure.text.format.NamedTextColor.RED));
-            return null;
-        }
-
-        String data;
-        try {
-            data = storage.loadVault(player.getUniqueId(), number, scope);
-        } catch (StorageException e) {
-            Logger.severe("Error loading own vault for player " + player.getName() + " vault " + number + " scope "
-                    + scope + ": "
-                    + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()));
-            plugin.getTL().storageLoadError().title().send(player);
-            storage.unlock(player.getUniqueId(), number, scope); // Release lock if load fails
-            return null;
-        }
-
-        Inventory inv;
+        @NonNull Inventory inv;
         boolean existed;
         if (data == null) {
             Logger.debug("No vault matching number");
-            inv = Bukkit.createInventory(vaultHolder, size, title);
+            @Nullable Inventory created = Bukkit.createInventory(vaultHolder, size, parseTitle(title));
+            if (created == null) {
+                storage.unlock(playerUuid, number, scope);
+                return null;
+            }
+            inv = created;
             vaultHolder.setInventory(inv);
             existed = false;
         } else {
-            inv = getInventory(vaultHolder, player.getUniqueId().toString(), data, size, title);
-            if (inv == null) {
-                storage.unlock(player.getUniqueId(), number, scope); // Release lock if deserialization fails
+            @Nullable Inventory built = getInventory(vaultHolder, playerUuid.toString(), data, size, title);
+            if (built == null) {
+                storage.unlock(playerUuid, number, scope);
                 return null;
             }
+            inv = built;
             existed = true;
         }
         snapshots.put(info.toString(), inv.getContents());
         return new LoadedVault(inv, existed);
+    }
+
+    /**
+     * Performs only storage I/O (safe to call asynchronously) to fetch raw vault data for another player's vault.
+     */
+    public @NonNull RawVaultData fetchOtherVaultData(UUID holderUuid, String vaultOwnerKey, int number, String scope) {
+        if (scope == null || scope.isEmpty()) {
+            scope = "global";
+        }
+        Logger.debug("Fetching other vault data for " + vaultOwnerKey + " scope " + scope);
+
+        try {
+            String data = storage.loadVault(holderUuid, number, scope);
+            return new RawVaultData(RawVaultStatus.OK, data, scope, null);
+        } catch (StorageException e) {
+            Logger.severe(
+                    "Error loading other vault for player " + vaultOwnerKey + " vault " + number + ": "
+                            + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()));
+            return new RawVaultData(RawVaultStatus.ERROR, null, scope, null);
+        }
+    }
+
+    /**
+     * Builds the Bukkit Inventory for another player's vault on the main/entity thread.
+     */
+    public @Nullable Inventory buildOtherVaultInventory(UUID holderUuid, String vaultOwnerKey, int number, int size, String scope, String data) {
+        if (size % 9 != 0) {
+            size = PlayerVaults.getInstance().getDefaultVaultSize();
+        }
+        if (scope == null || scope.isEmpty()) {
+            scope = "global";
+        }
+
+        VaultViewInfo info = new VaultViewInfo(vaultOwnerKey, number, false, scope);
+        Inventory existing = PlayerVaults.getInstance().getOpenInventories().get(info.toString());
+        if (existing != null) {
+            return existing;
+        }
+
+        String title = PlayerVaults.getInstance().getVaultTitle(String.valueOf(number));
+        VaultHolder vaultHolder = new VaultHolder(number, scope);
+        Inventory inv = getInventory(vaultHolder, holderUuid.toString(), data, size, title);
+        if (inv == null) {
+            return null;
+        }
+        snapshots.put(info.toString(), inv.getContents());
+        PlayerVaults.getInstance().getOpenInventories().put(info.toString(), inv);
+        return inv;
+    }
+
+    public LoadedVault loadOwnVaultWithStatus(Player player, int number, int size) {
+        String scope = resolveScope(player);
+        RawVaultData raw = fetchOwnVaultData(player.getUniqueId(), player.getName(), number, scope);
+        if (raw.status() == RawVaultStatus.LOCKED) {
+            com.drtshock.playervaults.util.ComponentDispatcher.send(player,
+                    Component.text("Vault is currently locked by another session.")
+                            .color(net.kyori.adventure.text.format.NamedTextColor.RED));
+            return null;
+        }
+        if (raw.status() == RawVaultStatus.ERROR) {
+            plugin.getTL().storageLoadError().title().send(player);
+            return null;
+        }
+        @Nullable Inventory alreadyOpen = raw.alreadyOpen();
+        if (alreadyOpen != null) {
+            return new LoadedVault(alreadyOpen, true);
+        }
+        return buildOwnVaultInventory(player.getUniqueId(), number, size, raw.scope(), raw.data());
     }
 
     /**
@@ -340,7 +453,10 @@ public class VaultManager {
      * @return inventory if exists, otherwise null.
      */
     private Inventory getInventory(InventoryHolder owner, String ownerName, String data, int size, String title) {
-        Inventory inventory = Bukkit.createInventory(owner, size, title);
+        Inventory inventory = Bukkit.createInventory(owner, size, parseTitle(title));
+        if (owner instanceof VaultHolder vaultHolder) {
+            vaultHolder.setInventory(inventory);
+        }
 
         ItemStack[] deserialized = CardboardBoxSerialization.fromStorage(data, ownerName);
         if (deserialized == null) {
@@ -391,7 +507,7 @@ public class VaultManager {
         }
         ItemStack[] contents = CardboardBoxSerialization.fromStorage(serialized, holder);
         // Inventory holder is null because it's transient
-        Inventory inventory = Bukkit.createInventory(null, contents.length, holder + " vault " + number);
+        Inventory inventory = Bukkit.createInventory(null, contents.length, net.kyori.adventure.text.Component.text(holder + " vault " + number));
         inventory.setContents(contents);
         return inventory;
     }
@@ -521,14 +637,21 @@ public class VaultManager {
         }
     }
 
-    public ItemStack getVaultIcon(String holder, int number, String scope) {
+    public String loadVaultIconRaw(UUID holder, int number, String scope) {
         try {
-            String data = storage.loadVaultIcon(UUID.fromString(holder), number, scope);
-            return CardboardBoxSerialization.deserializeItem(data);
+            if (scope == null || scope.isEmpty()) {
+                scope = "global";
+            }
+            return storage.loadVaultIcon(holder, number, scope);
         } catch (StorageException e) {
             Logger.warn("Error loading vault icon for player " + holder + " vault " + number + " scope " + scope + ": "
                     + (e.getCause() != null ? e.getCause().getMessage() : e.getMessage()));
             return null;
         }
+    }
+
+    public ItemStack getVaultIcon(String holder, int number, String scope) {
+        String data = loadVaultIconRaw(UUID.fromString(holder), number, scope);
+        return CardboardBoxSerialization.deserializeItem(data);
     }
 }

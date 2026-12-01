@@ -1,9 +1,11 @@
 package com.drtshock.playervaults.commands;
 
 import com.drtshock.playervaults.PlayerVaults;
+import com.drtshock.playervaults.util.ComponentDispatcher;
 import com.drtshock.playervaults.util.Permission;
 import com.drtshock.playervaults.util.S3Service;
-import org.bukkit.ChatColor;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -23,18 +25,18 @@ public class RestoreCommand implements CommandExecutor {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!sender.hasPermission(Permission.ADMIN)) {
-            sender.sendMessage(ChatColor.RED + "You do not have permission to run this command.");
+            ComponentDispatcher.send(sender, Component.text("You do not have permission to run this command.").color(NamedTextColor.RED));
             return true;
         }
 
         S3Service service = plugin.getS3Service();
         if (service == null || !service.isEnabled()) {
-            sender.sendMessage(ChatColor.RED + "S3 service is not available (check config).");
+            ComponentDispatcher.send(sender, Component.text("S3 service is not available (check config).").color(NamedTextColor.RED));
             return true;
         }
 
         if (args.length == 0) {
-            sender.sendMessage(ChatColor.RED + "Usage: /pv restore <list|download> [filename]");
+            ComponentDispatcher.send(sender, Component.text("Usage: /pv restore <list|download> [filename]").color(NamedTextColor.RED));
             return true;
         }
 
@@ -42,29 +44,29 @@ public class RestoreCommand implements CommandExecutor {
         if (sub.equals("list")) {
             plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
                 List<String> backups = service.listBackups();
-                sender.sendMessage(ChatColor.YELLOW + "--- S3 Backups (Found " + backups.size() + ") ---");
+                ComponentDispatcher.send(sender, Component.text("--- S3 Backups (Found " + backups.size() + ") ---").color(NamedTextColor.YELLOW));
                 // Show top 10
                 backups.stream().limit(10)
-                        .forEach(key -> sender.sendMessage(ChatColor.GRAY + "- " + key.replace("backups/", "")));
+                        .forEach(key -> ComponentDispatcher.send(sender, Component.text("- " + key.replace("backups/", "")).color(NamedTextColor.GRAY)));
             });
             return true;
         }
 
         if (sub.equals("download")) {
             if (args.length < 2) {
-                sender.sendMessage(ChatColor.RED + "Usage: /pv restore download <filename>");
+                ComponentDispatcher.send(sender, Component.text("Usage: /pv restore download <filename>").color(NamedTextColor.RED));
                 return true;
             }
             String filename = args[1];
             // Security check: simple path traversal prevention
             if (filename.contains("..") || filename.contains("/")) {
-                sender.sendMessage(ChatColor.RED + "Invalid filename.");
+                ComponentDispatcher.send(sender, Component.text("Invalid filename.").color(NamedTextColor.RED));
                 return true;
             }
 
             String key = "backups/" + filename;
 
-            sender.sendMessage(ChatColor.YELLOW + "Downloading " + filename + "...");
+            ComponentDispatcher.send(sender, Component.text("Downloading " + filename + "...").color(NamedTextColor.YELLOW));
             plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
                 try {
                     File restoreDir = new File(plugin.getDataFolder(), "restored_backups");
@@ -74,20 +76,19 @@ public class RestoreCommand implements CommandExecutor {
                     Path dest = restoreDir.toPath().resolve(filename);
                     service.downloadBackup(key, dest.toFile());
 
-                    sender.sendMessage(ChatColor.GREEN + "Download complete!");
-                    sender.sendMessage(ChatColor.GREEN + "File saved to: " + dest.toString());
-                    sender.sendMessage(ChatColor.RED
-                            + "NOTE: You must manually unzip this and replace files while the server is OFF to restore data.");
+                    ComponentDispatcher.send(sender, Component.text("Download complete!").color(NamedTextColor.GREEN));
+                    ComponentDispatcher.send(sender, Component.text("File saved to: " + dest.toString()).color(NamedTextColor.GREEN));
+                    ComponentDispatcher.send(sender, Component.text("NOTE: You must manually unzip this and replace files while the server is OFF to restore data.").color(NamedTextColor.RED));
 
                 } catch (Exception e) {
-                    sender.sendMessage(ChatColor.RED + "Download failed: " + e.getMessage());
+                    ComponentDispatcher.send(sender, Component.text("Download failed: " + e.getMessage()).color(NamedTextColor.RED));
                     e.printStackTrace();
                 }
             });
             return true;
         }
 
-        sender.sendMessage(ChatColor.RED + "Unknown subcommand. Use list or download.");
+        ComponentDispatcher.send(sender, Component.text("Unknown subcommand. Use list or download.").color(NamedTextColor.RED));
         return true;
     }
 }

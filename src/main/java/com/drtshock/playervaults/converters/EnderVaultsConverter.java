@@ -39,11 +39,13 @@ import java.util.stream.Stream;
 
 public class EnderVaultsConverter implements Converter {
 
+    private static final String ENDER_VAULTS = "EnderVaults";
+
     public Object run(CommandSender sender) {
         PlayerVaults plugin = PlayerVaults.getInstance();
         VaultManager vaultManager = VaultManager.getInstance();
 
-        Path path = plugin.getDataFolder().toPath().getParent().resolve("EnderVaults").resolve("data");
+        Path path = plugin.getDataFolder().toPath().getParent().resolve(ENDER_VAULTS).resolve("data");
         if (!Files.isDirectory(path)) {
             plugin.getLogger().warning("Could not find EnderVaults data folder");
             return -1;
@@ -52,7 +54,7 @@ public class EnderVaultsConverter implements Converter {
         MethodHandle load;
         MethodHandle getInventory;
         MethodHandle getMetadata;
-        Plugin enderVaultsPlugin = plugin.getServer().getPluginManager().getPlugin("EnderVaults");
+        Plugin enderVaultsPlugin = plugin.getServer().getPluginManager().getPlugin(ENDER_VAULTS);
         Object dataStorage;
 
         if (enderVaultsPlugin == null) {
@@ -83,7 +85,7 @@ public class EnderVaultsConverter implements Converter {
                 return -1;
             }
         } catch (Throwable e) {
-            e.printStackTrace();
+            plugin.getLogger().log(Level.SEVERE, "Failed to load EnderVaults reflective handles", e);
             return -1;
         }
 
@@ -94,15 +96,17 @@ public class EnderVaultsConverter implements Converter {
                     return;
                 }
                 try {
+                    @SuppressWarnings("unchecked")
                     List<Object> list = (List<Object>) load.invoke(dataStorage, UUID.fromString(f.getFileName().toString()));
                     for (Object vault : list) {
                         Inventory inventory = (Inventory) getInventory.invoke(vault);
+                        @SuppressWarnings("unchecked")
                         Map<String, Object> meta = (Map<String, Object>) getMetadata.invoke(vault);
                         Integer order = (Integer) meta.get("order");
                         vaultManager.saveVault(inventory, f.getFileName().toString(), order);
                     }
                 } catch (Throwable e) {
-                    e.printStackTrace();
+                    plugin.getLogger().log(Level.WARNING, "Failed to convert EnderVaults file " + f.getFileName(), e);
                     return;
                 }
                 playerCount.incrementAndGet();
@@ -115,11 +119,11 @@ public class EnderVaultsConverter implements Converter {
 
     @Override
     public boolean canConvert() {
-        return Files.isDirectory(PlayerVaults.getInstance().getDataFolder().toPath().getParent().resolve("EnderVaults").resolve("data"));
+        return Files.isDirectory(PlayerVaults.getInstance().getDataFolder().toPath().getParent().resolve(ENDER_VAULTS).resolve("data"));
     }
 
     @Override
     public String getName() {
-        return "EnderVaults";
+        return ENDER_VAULTS;
     }
 }

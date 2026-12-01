@@ -34,11 +34,13 @@ import java.util.Set;
 
 public class XVaultsConverter implements Converter {
 
+    private static final String XVAULTS = "XVaults";
+
     @Override
     public Object run(CommandSender sender) {
         VaultManager vaultManager = VaultManager.getInstance();
 
-        Path xvaultsFolder = PlayerVaults.getInstance().getDataFolder().getParentFile().toPath().resolve("XVaults");
+        Path xvaultsFolder = PlayerVaults.getInstance().getDataFolder().getParentFile().toPath().resolve(XVAULTS);
 
         Set<String> uuids = new HashSet<>();
 
@@ -50,12 +52,12 @@ public class XVaultsConverter implements Converter {
                 yaml.getKeys(false).forEach(k -> {
                     try {
                         ItemStack[] items = ((List<?>) yaml.get(k)).toArray(new ItemStack[0]);
-                        Inventory inventory = Bukkit.createInventory(null, items.length % 9 == 0 ? items.length : (6 * 9), "Converting!");
+                        Inventory inventory = Bukkit.createInventory(null, items.length % 9 == 0 ? items.length : (6 * 9), net.kyori.adventure.text.Component.text("Converting!"));
                         inventory.setContents(items);
                         vaultManager.saveVault(inventory, k, curVault);
                         uuids.add(k);
-                    } catch (Exception e) {
-                        e.printStackTrace();
+                    } catch (Exception _) {
+                        PlayerVaults.getInstance().getLogger().warning("Failed to load XVaults item data for " + k);
                     }
                 });
             }
@@ -66,11 +68,11 @@ public class XVaultsConverter implements Converter {
 
     @Override
     public boolean canConvert() {
-        return new File(PlayerVaults.getInstance().getDataFolder().getParentFile(), "XVaults").exists();
+        return new File(PlayerVaults.getInstance().getDataFolder().getParentFile(), XVAULTS).exists();
     }
 
     @Override
     public String getName() {
-        return "XVaults";
+        return XVAULTS;
     }
 }

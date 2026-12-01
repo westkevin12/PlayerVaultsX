@@ -46,7 +46,7 @@ import java.util.Arrays;
 import java.util.logging.Level;
 
 public class HelpMeCommand implements CommandExecutor {
-    public static final boolean likesCats = Arrays.stream(PlayerVaults.class.getDeclaredMethods()).anyMatch(m -> m.isSynthetic() && m.getName().startsWith("loadC") && m.getName().endsWith("0"));
+    public static final boolean LIKES_CATS = Arrays.stream(PlayerVaults.class.getDeclaredMethods()).anyMatch(m -> m.isSynthetic() && m.getName().startsWith("loadC") && m.getName().endsWith("0"));
     private final PlayerVaults plugin;
 
     public HelpMeCommand(PlayerVaults plugin) {
@@ -57,81 +57,90 @@ public class HelpMeCommand implements CommandExecutor {
     public boolean onCommand(final CommandSender sender, Command command, String label, String[] args) {
         if (!sender.hasPermission(Permission.ADMIN)) {
             this.plugin.getTL().noPerms().title().send(sender);
-        } else {
-            StringBuilder mainInfo = new StringBuilder();
-            mainInfo.append(Bukkit.getName()).append(" version: ").append(Bukkit.getServer().getVersion()).append('\n');
-            mainInfo.append("Plugin ").append(likesCats ? "version" : "Version").append(": ").append(plugin.getDescription().getVersion()).append('\n');
-            mainInfo.append("Java version: ").append(System.getProperty("java.version")).append('\n');
-            if (args.length >= 1 && args[0].equalsIgnoreCase("mini")) {
-                for (String string : mainInfo.toString().split("\n")) {
-                    ComponentDispatcher.send(sender, MiniMessage.miniMessage().deserialize((sender instanceof Player ? "<rainbow>" : "<green>") + string));
-                }
-                return true;
-            }
-            mainInfo.append('\n');
-            mainInfo.append("Command run by: ").append(sender.getName()).append('\n');
-            mainInfo.append('\n');
-            mainInfo.append("Plugins:\n");
-            for (Plugin plugin : Bukkit.getPluginManager().getPlugins()) {
-                mainInfo.append(' ').append(plugin.getName()).append(" - ").append(plugin.getDescription().getVersion()).append('\n');
-                mainInfo.append("  ").append(plugin.getDescription().getAuthors()).append('\n');
-            }
-
-            new BukkitRunnable() {
-                private final PasteBuilder builder = new PasteBuilder().name("PlayerVaultsX Debug")
-                        .visibility(Visibility.UNLISTED)
-                        .expires(ZonedDateTime.now(ZoneOffset.UTC).plusDays(3));
-                private int i = 0;
-
-                private void add(String name, String content) {
-                    builder.addFile(new PasteFile(i++ + name, new PasteContent(PasteContent.ContentType.TEXT, content)));
-                }
-
-                private String getFile(Path file) {
-                    try {
-                        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
-                    } catch (IOException e) {
-                        return e.getMessage();
-                    }
-                }
-
-                @Override
-                public void run() {
-                    try {
-                        Path dataPath = plugin.getDataFolder().toPath();
-                        add("info.txt", mainInfo.toString());
-                        String exceptionLog = plugin.getExceptions();
-                        if (exceptionLog != null) {
-                            add("exceptions.txt", exceptionLog);
-                        }
-                        add("config.conf", getFile(dataPath.resolve("config.conf")));
-                        PasteBuilder.PasteResult result = builder.build();
-                        new BukkitRunnable() {
-                            @Override
-                            public void run() {
-                                if (result.getPaste().isPresent()) {
-                                    String delKey = result.getPaste().get().getDeletionKey().orElse("No deletion key");
-                                    String url = "https://paste.gg/anonymous/" + result.getPaste().get().getId();
-                                    ComponentDispatcher.send(sender, Component.text("URL generated: ").append(Component.text().clickEvent(ClickEvent.openUrl(url)).content(url)));
-                                    ComponentDispatcher.send(sender, MiniMessage.miniMessage().deserialize((sender instanceof Player ? "<rainbow>" : "<green>") + "Deletion key:</rainbow> " + delKey));
-                                } else {
-                                    ComponentDispatcher.send(sender, MiniMessage.miniMessage().deserialize("<red>Failed to generate output. See console for details."));
-                                    PlayerVaults.getInstance().getLogger().warning("Received: " + result.getMessage());
-                                }
-                            }
-                        }.runTask(PlayerVaults.getInstance());
-                    } catch (Exception e) {
-                        PlayerVaults.getInstance().getLogger().log(Level.SEVERE, "Failed to execute debug command", e);
-                        new BukkitRunnable() {
-                            @Override
-                            public void run() {
-                                ComponentDispatcher.send(sender, MiniMessage.miniMessage().deserialize("<red>Failed to generate output. See console for details."));
-                            }
-                        }.runTask(PlayerVaults.getInstance());
-                    }
-                }
-            }.runTaskAsynchronously(PlayerVaults.getInstance());
+            return true;
         }
+
+        StringBuilder mainInfo = new StringBuilder();
+        mainInfo.append(Bukkit.getName()).append(" version: ").append(Bukkit.getServer().getVersion()).append('\n');
+        mainInfo.append("Plugin ").append(LIKES_CATS ? "version" : "Version").append(": ").append(plugin.getPluginMeta().getVersion()).append('\n');
+        mainInfo.append("Java version: ").append(System.getProperty("java.version")).append('\n');
+
+        if (args.length >= 1 && args[0].equalsIgnoreCase("mini")) {
+            for (String string : mainInfo.toString().split("\n")) {
+                ComponentDispatcher.send(sender, MiniMessage.miniMessage().deserialize((sender instanceof Player ? "<rainbow>" : "<green>") + string));
+            }
+            return true;
+        }
+
+        mainInfo.append('\n');
+        mainInfo.append("Command run by: ").append(sender.getName()).append('\n');
+        mainInfo.append('\n');
+        mainInfo.append("Plugins:\n");
+        for (Plugin p : Bukkit.getPluginManager().getPlugins()) {
+            mainInfo.append(' ').append(p.getPluginMeta().getName()).append(" - ").append(p.getPluginMeta().getVersion()).append('\n');
+            mainInfo.append("  ").append(p.getPluginMeta().getAuthors()).append('\n');
+        }
+
+        runDebugPasteTask(sender, mainInfo.toString());
         return true;
+    }
+
+    private void runDebugPasteTask(CommandSender sender, String mainInfoStr) {
+        new BukkitRunnable() {
+            private final PasteBuilder builder = new PasteBuilder().name("PlayerVaultsX Debug")
+                    .visibility(Visibility.UNLISTED)
+                    .expires(ZonedDateTime.now(ZoneOffset.UTC).plusDays(3));
+            private int i = 0;
+
+            private void add(String name, String content) {
+                builder.addFile(new PasteFile(i++ + name, new PasteContent(PasteContent.ContentType.TEXT, content)));
+            }
+
+            private String getFile(Path file) {
+                try {
+                    return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+                } catch (IOException e) {
+                    return e.getMessage();
+                }
+            }
+
+            @Override
+            public void run() {
+                try {
+                    Path dataPath = plugin.getDataFolder().toPath();
+                    add("info.txt", mainInfoStr);
+                    String exceptionLog = plugin.getExceptions();
+                    if (exceptionLog != null) {
+                        add("exceptions.txt", exceptionLog);
+                    }
+                    add("config.conf", getFile(dataPath.resolve("config.conf")));
+                    PasteBuilder.PasteResult result = builder.build();
+                    new BukkitRunnable() {
+                        @Override
+                        public void run() {
+                            var pasteOpt = result.getPaste();
+                            if (pasteOpt.isPresent()) {
+                                var paste = pasteOpt.get();
+                                String delKey = paste.getDeletionKey().orElse("No deletion key");
+                                String url = "https://paste.gg/anonymous/" + paste.getId();
+                                ComponentDispatcher.send(sender, Component.text("URL generated: ").append(Component.text().clickEvent(ClickEvent.openUrl(url)).content(url)));
+                                ComponentDispatcher.send(sender, MiniMessage.miniMessage().deserialize((sender instanceof Player ? "<rainbow>" : "<green>") + "Deletion key:</rainbow> " + delKey));
+                            } else {
+                                ComponentDispatcher.send(sender, MiniMessage.miniMessage().deserialize("<red>Failed to generate output. See console for details."));
+                                PlayerVaults.getInstance().getLogger().warning("Received: " + result.getMessage());
+                            }
+                        }
+                    }.runTask(PlayerVaults.getInstance());
+                } catch (Exception e) {
+                    PlayerVaults.getInstance().getLogger().log(Level.SEVERE, "Failed to execute debug command", e);
+                    new BukkitRunnable() {
+                        @Override
+                        public void run() {
+                            ComponentDispatcher.send(sender, MiniMessage.miniMessage().deserialize("<red>Failed to generate output. See console for details."));
+                        }
+                    }.runTask(PlayerVaults.getInstance());
+                }
+            }
+        }.runTaskAsynchronously(PlayerVaults.getInstance());
     }
 }

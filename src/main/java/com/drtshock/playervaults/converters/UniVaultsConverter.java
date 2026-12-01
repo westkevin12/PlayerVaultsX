@@ -33,43 +33,9 @@ public class UniVaultsConverter implements Converter {
         if (Files.exists(vaultsPath)) {
             Pattern pattern = Pattern.compile("([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-vault-(\\d+)");
             try (Stream<Path> stream = Files.list(vaultsPath)) {
-                stream.forEach(p -> {
-                    Matcher matcher = pattern.matcher(p.getFileName().toString());
-                    if (!matcher.find()) {
-                        return;
-                    }
-                    String uuid = matcher.group(1);
-                    int id = Integer.parseInt(matcher.group(2));
-                    try {
-                        String b64 = Files.readString(p);
-                        ByteArrayInputStream byteArrayInputStream = new ByteArrayInputStream(Base64.getMimeDecoder().decode(b64));
-                        try (BukkitObjectInputStream bukkitObjectInputStream = new BukkitObjectInputStream(byteArrayInputStream)) {
-                            ItemStack[] items = (ItemStack[]) bukkitObjectInputStream.readObject();
-                            boolean cursed = true;
-                            if (items[items.length - 9] == null || !(items[items.length - 9].getType() == Material.PAPER || items[items.length - 9].getType() == Material.GRAY_STAINED_GLASS_PANE)) {
-                                cursed = false;
-                            }
-                            for (int i = items.length - 8; i < items.length - 1; i++) {
-                                if (items[i] == null || !(items[i].getType() == Material.GRAY_STAINED_GLASS_PANE)) {
-                                    cursed = false;
-                                }
-                            }
-                            if (items[items.length - 1] == null || !(items[items.length - 1].getType() == Material.PAPER || items[items.length - 1].getType() == Material.GRAY_STAINED_GLASS_PANE)) {
-                                cursed = false;
-                            }
-                            if (cursed) {
-                                items = Arrays.copyOfRange(items, 0, items.length - 9);
-                            }
-                            Inventory inventory = Bukkit.createInventory(null, items.length % 9 == 0 ? items.length : (6 * 9), "Converting!");
-                            inventory.setContents(items);
-                            vaultManager.saveVault(inventory, uuid, id);
-                            counter.incrementAndGet();
-                        }
-                    } catch (Exception e) {
-                        plugin.getLogger().log(Level.SEVERE, "Failed to read vault " + p.getFileName(), e);
-                    }
-                });
-            } catch (IOException ignored) {
+                stream.forEach(p -> processVaultPath(p, pattern, vaultManager, plugin, counter));
+            } catch (IOException e) {
+                plugin.getLogger().log(Level.WARNING, "Failed to list UniVaults directory", e);
             }
             try {
                 Files.move(vaultsPath, PlayerVaults.getInstance().getDataFolder().toPath().resolve("oldUniVaults"));
@@ -81,13 +47,56 @@ public class UniVaultsConverter implements Converter {
         return counter.get();
     }
 
+    private void processVaultPath(Path p, Pattern pattern, VaultManager vaultManager, PlayerVaults plugin, AtomicInteger counter) {
+        Matcher matcher = pattern.matcher(p.getFileName().toString());
+        if (!matcher.find()) {
+            return;
+        }
+        String uuid = matcher.group(1);
+        int id = Integer.parseInt(matcher.group(2));
+        try {
+            String b64 = Files.readString(p);
+            ByteArrayInputStream byteArrayInputStream = new ByteArrayInputStream(Base64.getMimeDecoder().decode(b64));
+            @SuppressWarnings("deprecation")
+            BukkitObjectInputStream bukkitObjectInputStream = new BukkitObjectInputStream(byteArrayInputStream);
+            try (bukkitObjectInputStream) {
+                ItemStack[] items = (ItemStack[]) bukkitObjectInputStream.readObject();
+                if (isCursed(items)) {
+                    items = Arrays.copyOfRange(items, 0, items.length - 9);
+                }
+                Inventory inventory = Bukkit.createInventory(null, items.length % 9 == 0 ? items.length : (6 * 9), net.kyori.adventure.text.Component.text("Converting!"));
+                inventory.setContents(items);
+                vaultManager.saveVault(inventory, uuid, id);
+                counter.incrementAndGet();
+            }
+        } catch (Exception e) {
+            plugin.getLogger().log(Level.SEVERE, e, () -> "Failed to read vault " + p.getFileName());
+        }
+    }
+
+    private boolean isCursed(ItemStack[] items) {
+        if (items.length < 9) {
+            return false;
+        }
+        if (items[items.length - 9] == null || (items[items.length - 9].getType() != Material.PAPER && items[items.length - 9].getType() != Material.GRAY_STAINED_GLASS_PANE)) {
+            return false;
+        }
+        for (int i = items.length - 8; i < items.length - 1; i++) {
+            if (items[i] == null || items[i].getType() != Material.GRAY_STAINED_GLASS_PANE) {
+                return false;
+            }
+        }
+        return items[items.length - 1] != null && (items[items.length - 1].getType() == Material.PAPER || items[items.length - 1].getType() == Material.GRAY_STAINED_GLASS_PANE);
+    }
+
     @Override
     public boolean canConvert() {
         Path vaultsPath = PlayerVaults.getInstance().getDataFolder().toPath().resolve("vaults");
         if (Files.exists(vaultsPath)) {
             try (Stream<Path> stream = Files.list(vaultsPath)) {
                 return stream.anyMatch(p -> p.getFileName().toString().matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-vault-\\d+"));
-            } catch (IOException ignored) {
+            } catch (IOException _) {
+                return false;
             }
         }
         return false;
